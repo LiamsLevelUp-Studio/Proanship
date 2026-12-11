@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import {
   DEFAULT_RULES,
   FAIR_JUSTICE_PRINCIPLES,
@@ -73,6 +74,29 @@ export const RulesExplainerSection: React.FC = () => {
                 {option === 'All' ? 'All 10 Rules' : option}
               </button>
             ))}
+          </div>
+        </div>
+
+        {/* Boarding Contract Warning */}
+        <div
+          role="note"
+          aria-label="Boarding contract requirement"
+          className="bg-[#FAF6F0] border border-[#7F1D1D]/45 rounded-lg p-5 sm:p-6 flex items-start gap-4"
+        >
+          <AlertTriangle
+            className="w-5 h-5 text-[#7F1D1D] shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
+          <div>
+            <h3 className="text-sm font-semibold uppercase tracking-wider text-[#7F1D1D]">
+              Boarding Notice · Mandatory Contract Signature
+            </h3>
+            <p className="mt-1.5 text-sm sm:text-[15px] leading-relaxed text-stone-800">
+              Please note: every passenger will have to sign the official{' '}
+              <strong>Proanship Citizen Social Contract</strong> when it is time
+              to board the ship—confirming that you agree to follow all ten
+              rules and accept the fair consequences if any rule is broken.
+            </p>
           </div>
         </div>
 
