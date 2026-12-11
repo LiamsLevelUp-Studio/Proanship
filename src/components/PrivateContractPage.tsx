@@ -20,20 +20,18 @@ import {
 } from '../data/contractData';
 import { generateBoardingCardPng } from '../utils/exportCardPng';
 import { generateContractDocx } from '../utils/exportDocx';
+import {
+  addManifestPassenger,
+  AuthStatusResult,
+  fetchAuthStatus,
+  loadVaultData,
+  loginPrivatePassword,
+  removeManifestPassenger,
+  saveContractData,
+  setupPrivatePassword,
+  VaultPassenger,
+} from '../utils/vaultStorage';
 import { ContractWorkbench } from './ContractWorkbench';
-
-export interface VaultPassenger {
-  id: string;
-  name: string;
-  cabinId: string;
-  role: string;
-  savedAt: string;
-}
-
-interface AuthStatus {
-  configuredByEnv: boolean;
-  needsSetup: boolean;
-}
 
 interface PrivateContractPageProps {
   authToken: string | null;
@@ -50,7 +48,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   onLock,
   onBackPublic,
 }) => {
-  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatusResult | null>(null);
   const [statusLoading, setStatusLoading] = useState(true);
 
   const [password, setPassword] = useState('');
@@ -73,7 +71,9 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
 
-  // Check server auth configuration status when unauthenticated
+  const activeMode = authStatus?.mode ?? 'server';
+
+  // Detect backend availability & whether first-run password setup is needed
   useEffect(() => {
     if (authToken) {
       setStatusLoading(false);
@@ -81,17 +81,16 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     }
     let active = true;
     setStatusLoading(true);
-    fetch('/api/auth/status')
-      .then((res) => res.json())
-      .then((data: AuthStatus) => {
+    fetchAuthStatus()
+      .then((status) => {
         if (active) {
-          setAuthStatus(data);
+          setAuthStatus(status);
           setStatusLoading(false);
         }
       })
       .catch(() => {
         if (active) {
-          setAuthError('Unable to reach server authentication service.');
+          setAuthError('Unable to check authentication status.');
           setStatusLoading(false);
         }
       });
@@ -105,47 +104,25 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     if (!authToken) return;
     let active = true;
     setVaultLoading(true);
-    fetch('/api/vault', {
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-      },
-    })
-      .then(async (res) => {
-        if (res.status === 401) {
-          onLock();
-          throw new Error('Session expired');
-        }
-        return res.json();
+    loadVaultData(activeMode, authToken)
+      .then((data) => {
+        if (!active) return;
+        setManifest(data.manifest);
+        setMetadata(data.contractSettings);
+        setRules(data.contractRules);
+        setVaultLoading(false);
       })
-      .then(
-        (data: {
-          manifest?: VaultPassenger[];
-          contractSettings?: Partial<ContractMetadata> | null;
-          contractRules?: ContractRule[] | null;
-        }) => {
-          if (!active) return;
-          if (Array.isArray(data.manifest)) {
-            setManifest(data.manifest);
-          }
-          if (data.contractSettings) {
-            setMetadata({ ...DEFAULT_METADATA, ...data.contractSettings });
-          }
-          if (
-            Array.isArray(data.contractRules) &&
-            data.contractRules.length > 0
-          ) {
-            setRules(data.contractRules);
-          }
-          setVaultLoading(false);
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+          onLock();
         }
-      )
-      .catch(() => {
-        if (active) setVaultLoading(false);
+        setVaultLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [authToken, onLock]);
+  }, [authToken, activeMode, onLock]);
 
   const handleSetupPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,13 +137,8 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     }
     setSubmittingAuth(true);
     try {
-      const res = await fetch('/api/auth/setup', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
+      const data = await setupPrivatePassword(activeMode, password);
+      if (!data.token) {
         setAuthError(data.error || 'Could not set password.');
         return;
       }
@@ -174,7 +146,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       setConfirmPassword('');
       onAuthenticated(data.token);
     } catch {
-      setAuthError('Network error while setting password.');
+      setAuthError('Could not save password.');
     } finally {
       setSubmittingAuth(false);
     }
@@ -189,54 +161,36 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     }
     setSubmittingAuth(true);
     try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
-      });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
+      const data = await loginPrivatePassword(activeMode, password);
+      if (!data.token) {
         setAuthError(data.error || 'Incorrect password.');
         return;
       }
       setPassword('');
       onAuthenticated(data.token);
     } catch {
-      setAuthError('Network error while verifying password.');
+      setAuthError('Could not verify password.');
     } finally {
       setSubmittingAuth(false);
     }
   };
 
-  const persistContractToServer = async (
+  const persistContract = (
     nextMeta: ContractMetadata,
     nextRules: ContractRule[]
   ) => {
     if (!authToken) return;
-    try {
-      const res = await fetch('/api/vault/contract', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({
-          contractSettings: nextMeta,
-          contractRules: nextRules,
-        }),
-      });
-      if (res.status === 401) {
+    saveContractData(activeMode, authToken, nextMeta, nextRules).catch((err) => {
+      if (err instanceof Error && err.message === 'UNAUTHORIZED') {
         onLock();
       }
-    } catch {
-      // Ignore background save network glitches
-    }
+    });
   };
 
   const handleChangeMetadata = (patch: Partial<ContractMetadata>) => {
     const next = { ...metadata, ...patch };
     setMetadata(next);
-    void persistContractToServer(next, rules);
+    persistContract(next, rules);
   };
 
   const handleUpdateRule = (
@@ -251,13 +205,13 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       rule.number === ruleNumber ? { ...rule, [field]: value } : rule
     );
     setRules(nextRules);
-    void persistContractToServer(metadata, nextRules);
+    persistContract(metadata, nextRules);
   };
 
   const handleResetAll = () => {
     setMetadata(DEFAULT_METADATA);
     setRules(DEFAULT_RULES);
-    void persistContractToServer(DEFAULT_METADATA, DEFAULT_RULES);
+    persistContract(DEFAULT_METADATA, DEFAULT_RULES);
     setSaveBanner('Contract text reset to defaults.');
     setTimeout(() => setSaveBanner(null), 2500);
   };
@@ -301,27 +255,19 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     if (!authToken || !hasCardFields) return;
     setAddingManifest(true);
     try {
-      const res = await fetch('/api/vault/manifest', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({
-          name: metadata.citizenName.trim(),
-          cabinId: metadata.cabinId.trim(),
-          role: metadata.citizenRole.trim() || 'Student & Citizen',
-        }),
+      const entry = await addManifestPassenger(activeMode, authToken, {
+        name: metadata.citizenName.trim(),
+        cabinId: metadata.cabinId.trim(),
+        role: metadata.citizenRole.trim() || 'Student & Citizen',
       });
-      if (res.status === 401) {
-        onLock();
-        return;
-      }
-      const data = (await res.json()) as { entry?: VaultPassenger };
-      if (data.entry) {
-        setManifest((prev) => [data.entry!, ...prev]);
+      if (entry) {
+        setManifest((prev) => [entry, ...prev]);
         setAddedOk(true);
         setTimeout(() => setAddedOk(false), 2500);
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+        onLock();
       }
     } finally {
       setAddingManifest(false);
@@ -355,18 +301,13 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
 
   const handleRemovePassenger = async (id: string) => {
     if (!authToken) return;
-    const res = await fetch(`/api/vault/manifest/${encodeURIComponent(id)}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${authToken}`,
-      },
-    });
-    if (res.status === 401) {
-      onLock();
-      return;
-    }
-    if (res.ok) {
+    try {
+      await removeManifestPassenger(activeMode, authToken, id);
       setManifest((prev) => prev.filter((p) => p.id !== id));
+    } catch (err) {
+      if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+        onLock();
+      }
     }
   };
 
@@ -656,7 +597,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                       />
                     ) : (
                       <img
-                        src="/assets/aistudio/Proanship_logo_c2158fc1.png"
+                        src={`${import.meta.env.BASE_URL}assets/aistudio/Proanship_logo_c2158fc1.png`}
                         alt="Proanship round emblem"
                         referrerPolicy="no-referrer"
                         className="w-full h-full object-contain rounded-full"

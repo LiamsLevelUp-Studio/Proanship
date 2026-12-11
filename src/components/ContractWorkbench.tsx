@@ -271,7 +271,7 @@ export const ContractWorkbench: React.FC<ContractWorkbenchProps> = ({
                 ) : (
                   <div className="w-full h-full rounded-full border-2 border-[#7F1D1D] flex items-center justify-center p-2 bg-white">
                     <img
-                      src="/assets/aistudio/Proanship_logo_c2158fc1.png"
+                      src={`${import.meta.env.BASE_URL}assets/aistudio/Proanship_logo_c2158fc1.png`}
                       alt="Proanship Fix The World circular emblem"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-contain rounded-full"

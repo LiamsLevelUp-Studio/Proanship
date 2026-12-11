@@ -4,6 +4,7 @@ import { DEFAULT_METADATA } from './data/contractData';
 import { createRoundLogoPng } from './utils/roundLogo';
 import { ShipLifeSection } from './components/ShipLifeSection';
 import { PrivateContractPage } from './components/PrivateContractPage';
+import arkExteriorImg from './assets/images/proanship_ark_exterior_1797028866582.jpg';
 
 type AppView = 'public' | 'private';
 
@@ -166,7 +167,7 @@ export default function App() {
                           />
                         ) : (
                           <img
-                            src="/assets/aistudio/Proanship_logo_c2158fc1.png"
+                            src={`${import.meta.env.BASE_URL}assets/aistudio/Proanship_logo_c2158fc1.png`}
                             alt="Proanship Fix The World emblem"
                             referrerPolicy="no-referrer"
                             className="w-full h-full object-contain rounded-full"
@@ -225,7 +226,7 @@ export default function App() {
                     <div className="h-full min-h-[300px] lg:min-h-[420px] rounded-lg overflow-hidden border border-stone-300 bg-stone-900 relative">
                       {!heroImgFailed ? (
                         <img
-                          src="/assets/images/proanship_ark_exterior_1797028866582.jpg"
+                          src={arkExteriorImg}
                           alt="The Proanship interstellar ark spacecraft cruising above a recovering blue Earth"
                           referrerPolicy="no-referrer"
                           onError={() => setHeroImgFailed(true)}

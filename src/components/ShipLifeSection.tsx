@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Compass } from 'lucide-react';
+import biodomeSchoolImg from '../assets/images/proanship_biodome_school_1797028868498.jpg';
+import commonsHabitatImg from '../assets/images/proanship_commons_habitat_1797028867358.jpg';
 
 interface GradeTier {
   grade: string;
@@ -76,7 +78,7 @@ export const ShipLifeSection: React.FC = () => {
             <div className="h-full min-h-[300px] bg-stone-200 border border-stone-300 rounded-lg overflow-hidden relative">
               {!schoolImgFailed ? (
                 <img
-                  src="/assets/images/proanship_biodome_school_1797028868498.jpg"
+                  src={biodomeSchoolImg}
                   alt="Students in casual clothing studying inside the sunlit Proanship botanical academy"
                   referrerPolicy="no-referrer"
                   onError={() => setSchoolImgFailed(true)}
@@ -298,7 +300,7 @@ export const ShipLifeSection: React.FC = () => {
             <div className="h-full min-h-[300px] bg-stone-200 border border-stone-300 rounded-lg overflow-hidden relative">
               {!commonsImgFailed ? (
                 <img
-                  src="/assets/images/proanship_commons_habitat_1797028867358.jpg"
+                  src={commonsHabitatImg}
                   alt="Families and citizens walking home at 5 PM along warm timber and stone residential balconies aboard Proanship"
                   referrerPolicy="no-referrer"
                   onError={() => setCommonsImgFailed(true)}

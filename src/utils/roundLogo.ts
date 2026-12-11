@@ -3,7 +3,7 @@ export interface RoundLogoResult {
   buffer: Uint8Array;
 }
 
-const LOGO_SRC = '/assets/aistudio/Proanship_logo_c2158fc1.png';
+const LOGO_SRC = `${import.meta.env.BASE_URL}assets/aistudio/Proanship_logo_c2158fc1.png`;
 
 /**
  * Loads the user's Proanship logo and renders it onto an HTML5 canvas
