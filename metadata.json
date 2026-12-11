@@ -1,0 +1,8 @@
+{
+  "name": "Proanship Citizen Contract",
+  "description": "Formal 150-year space ark social contract and Microsoft Word (.docx) generator for the Proanship English project.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
