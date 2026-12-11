@@ -68,6 +68,143 @@ export const VOYAGE_TIMELINE = [
   },
 ];
 
+export interface ShipDeckInfo {
+  code: string;
+  name: string;
+  zone: string;
+  purpose: string;
+  details: string;
+  highlights: string[];
+}
+
+export const SHIP_DECKS: ShipDeckInfo[] = [
+  {
+    code: 'Deck 01',
+    name: 'Navigation Bridge & Star Observatory',
+    zone: 'Forward Command Spine',
+    purpose: 'Guides the 150-year flight path, shielding, and deep-space communications.',
+    details:
+      'At the front of Proanship sits the Navigation Bridge and public Star Observatory. Astronomers, navigators, and curious students track cosmic weather, steer around asteroid debris, and monitor long-range probes searching for healthy ecosystems ahead.',
+    highlights: [
+      'Public stargazing domes open to families every evening',
+      'Automated micrometeoroid deflection shields and trajectory computers',
+      'Earth-history beacon logging every milestone of the 150-year voyage',
+    ],
+  },
+  {
+    code: 'Deck 02',
+    name: 'Biodome Farms & Oxygen Forests',
+    zone: 'Central Sunlit Ring',
+    purpose: 'Produces fresh food, clean air, and living greenery for the entire ship.',
+    details:
+      'Spanning nearly a third of the vessel, huge terraced biodomes grow vegetables, fruit orchards, grains, and heritage Earth trees beneath full-spectrum solar lamps. Plants naturally scrub carbon dioxide and turn it back into crisp oxygen while supplying fresh harvests daily.',
+    highlights: [
+      'Hydroponic gardens paired with living soil forests and pollinators',
+      'Community garden plots where citizens plant flowers and herbs',
+      'Seed vault preserving thousands of Earth crop and tree species',
+    ],
+  },
+  {
+    code: 'Deck 03',
+    name: 'Residential Cabins & Neighborhood Plazas',
+    zone: 'Habitat Ring',
+    purpose: 'Provides comfortable private cabins and welcoming spaces for every household.',
+    details:
+      'Every passenger is assigned a private, soundproofed cabin identified by a personal Cabin ID. Cabins are grouped into warm timber-and-stone neighborhoods built around shared dining halls, reading lounges, indoor parks, and play areas so no family feels isolated in deep space.',
+    highlights: [
+      'Guaranteed private cabin housing regardless of job status',
+      'Neighborhood kitchens, libraries, and acoustic music rooms',
+      'Quiet residential courtyards designed for rest after 5:00 PM',
+    ],
+  },
+  {
+    code: 'Deck 04',
+    name: 'Academy, Workshops & Earth Archive',
+    zone: 'Upper Learning Concourse',
+    purpose: 'Educates every generation and preserves humanity’s knowledge, arts, and crafts.',
+    details:
+      'Proanship treats learning as the foundation of a healthy civilization. Alongside science, math, ecology, and engineering labs, Deck 04 houses art studios, wood and metal maker workshops, and the Earth Memory Archive containing books, music, films, and languages from across the globe.',
+    highlights: [
+      'Hands-on repair labs where students learn how the ship works',
+      'Open studios for painting, digital media, theater, and music',
+      'Multilingual cultural archive honoring humanity’s shared heritage',
+    ],
+  },
+  {
+    code: 'Deck 05',
+    name: 'Water Recycling, Fusion Core & Medical Bay',
+    zone: 'Lower Engineering & Care Hull',
+    purpose: 'Keeps water pure, energy abundant, and healthcare completely free.',
+    details:
+      'Because a deep-space ark wastes nothing, Deck 05 runs a closed-loop water recovery system that purifies 99.8% of every drop, clean solar-fusion reactors powering lights and propulsion, and a full hospital offering free checkups, surgery, dental care, and counseling to all citizens.',
+    highlights: [
+      'Zero-waste recycling turning scrap materials back into useful parts',
+      '24/7 free medical clinics, mental health counselors, and recovery rooms',
+      'Clean fusion energy powering propulsion, warmth, and agricultural lamps',
+    ],
+  },
+];
+
+export interface GeneralSocietyTopic {
+  index: string;
+  kicker: string;
+  title: string;
+  summary: string;
+  points: string[];
+}
+
+export const GENERAL_SOCIETY_TOPICS: GeneralSocietyTopic[] = [
+  {
+    index: '01.',
+    kicker: 'Basic Needs & Living',
+    title: 'What Every Citizen Receives Automatically',
+    summary:
+      'Unlike old Earth—where people lost homes or healthcare if they could not pay—Proanship separates human survival from money. Every basic necessity is guaranteed the moment you step aboard.',
+    points: [
+      'Private cabin housing, climate control, and clean water at zero cost',
+      'Three nutritious meals daily prepared with fresh biodome harvests',
+      'Free preventive healthcare, medicine, vision, dental, and mental care',
+      'Full access to school classes, books, labs, and community libraries',
+    ],
+  },
+  {
+    index: '02.',
+    kicker: 'Credits & Personal Choice',
+    title: 'How the Ship Economy & Chosen Work Function',
+    summary:
+      'Credits aboard Proanship are not used to buy survival—they exist so citizens can enjoy personal choices, hobbies, and extra comforts while rewarding effort in school or meaningful work.',
+    points: [
+      'Spend credits on custom cabin decor, art supplies, games, cafe treats, or music gear',
+      'Choose careers in farming, engineering, teaching, medicine, arts, or maintenance',
+      'Switch paths or retrain at the Academy without risking poverty or homelessness',
+    ],
+  },
+  {
+    index: '03.',
+    kicker: 'Community & Evening Life',
+    title: 'Culture, Hobbies & Life After 5:00 PM',
+    summary:
+      'Once the 5:00 PM bell sounds, the entire ship shifts from focus to connection. Proanship was designed to feel like a living town rather than a sterile metal submarine.',
+    points: [
+      'Shared neighborhood dinners, storytelling nights, and cultural festivals',
+      'Low-gravity sports courts, running tracks circling the biodomes, and stargazing clubs',
+      'Family time, quiet reading corners, and open-mic theater performances',
+    ],
+  },
+  {
+    index: '04.',
+    kicker: 'Leadership & Destination',
+    title: 'Fair Governance & Why We Say “Fix the World”',
+    summary:
+      'Proanship is not ruled by a dictator or wealthy elite. Neighborhood councils, technical stewards, and neutral Ship Mediators share decisions transparently with the entire population.',
+    points: [
+      'Open town-hall assemblies where young people and adults both speak',
+      'Independent mediators review disputes fairly so power never goes unchecked',
+      'Long-term mission: raise generations ready to heal Earth or build a gentle new home',
+    ],
+  },
+];
+
 export const PREAMBLE_PARAGRAPHS: string[] = [
   'Following the Global Crisis that brought life on Earth to near extinction, PROANSHIP was built to carry humanity through space for 150 years to establish a wiser, fairer society. By signing this contract, every passenger pledges to follow the Ten Rules below and accept fair, restorative accountability when a rule is broken.',
 ];

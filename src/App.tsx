@@ -3,6 +3,7 @@ import { ArrowRight, Compass, Lock } from 'lucide-react';
 import { DEFAULT_METADATA } from './data/contractData';
 import { createRoundLogoPng } from './utils/roundLogo';
 import { ShipLifeSection } from './components/ShipLifeSection';
+import { AboutShipSection } from './components/AboutShipSection';
 import { RulesExplainerSection } from './components/RulesExplainerSection';
 import { PrivateContractPage } from './components/PrivateContractPage';
 import arkExteriorImg from './assets/images/proanship_ark_exterior_1797028866582.jpg';
@@ -31,6 +32,23 @@ export default function App() {
       .catch(() => {
         if (active) setRoundLogoUrl(null);
       });
+
+    createRoundLogoPng(128)
+      .then((res) => {
+        if (!active || typeof document === 'undefined') return;
+        let iconLink = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+        if (!iconLink) {
+          iconLink = document.createElement('link');
+          iconLink.rel = 'icon';
+          document.head.appendChild(iconLink);
+        }
+        iconLink.type = 'image/png';
+        iconLink.href = res.dataUrl;
+      })
+      .catch(() => {
+        // Static ./assets/aistudio/Proanship_logo_c2158fc1.png favicon remains active
+      });
+
     return () => {
       active = false;
     };
@@ -89,6 +107,12 @@ export default function App() {
                 Mission
               </a>
               <a
+                href="#about-ship"
+                className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                The Ship
+              </a>
+              <a
                 href="#life-aboard"
                 className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
               >
@@ -112,6 +136,13 @@ export default function App() {
                 className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Mission
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPublic('about-ship')}
+                className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                The Ship
               </button>
               <button
                 type="button"
@@ -225,10 +256,10 @@ export default function App() {
                       </a>
 
                       <a
-                        href="#life-aboard"
+                        href="#about-ship"
                         className="text-sm font-semibold text-stone-800 hover:text-[#7F1D1D] hover:underline underline-offset-4 transition-colors whitespace-nowrap"
                       >
-                        How the Society Works
+                        Explore the Ship
                       </a>
                     </div>
                   </div>
@@ -322,6 +353,9 @@ export default function App() {
               </div>
             </section>
 
+            {/* General Ship Architecture, Economy & Culture */}
+            <AboutShipSection />
+
             {/* Life Aboard Proanship Showcase */}
             <ShipLifeSection />
 
@@ -359,6 +393,18 @@ export default function App() {
               className="hover:text-stone-950"
             >
               Mission
+            </a>
+            <a
+              href="#about-ship"
+              onClick={(e) => {
+                if (view === 'private') {
+                  e.preventDefault();
+                  navigateToPublic('about-ship');
+                }
+              }}
+              className="hover:text-stone-950"
+            >
+              The Ship
             </a>
             <a
               href="#life-aboard"
