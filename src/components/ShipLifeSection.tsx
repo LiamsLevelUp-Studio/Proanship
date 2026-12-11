@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Compass } from 'lucide-react';
+import { CRISIS_BACKGROUND, VOYAGE_TIMELINE } from '../data/contractData';
 import biodomeSchoolImg from '../assets/images/proanship_biodome_school_1797028868498.jpg';
 import commonsHabitatImg from '../assets/images/proanship_commons_habitat_1797028867358.jpg';
 
@@ -57,19 +58,37 @@ export const ShipLifeSection: React.FC = () => {
       className="py-16 sm:py-24 border-t border-stone-300/80"
     >
       <div className="max-w-[1340px] mx-auto px-4 sm:px-6 space-y-20">
-        {/* Section Intro */}
-        <div className="max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-widest text-[#7F1D1D]">
-            Society Design · Rules 1 Through 10
-          </p>
-          <h2 className="mt-2 font-display text-3xl sm:text-5xl font-semibold tracking-tight text-stone-900 text-balance">
-            How Life Works Aboard Proanship
-          </h2>
-          <p className="mt-4 text-base leading-relaxed text-stone-700">
-            After humanity rebuilt from near-extinction, Proanship was engineered
-            to eliminate burnout, poverty, and cruelty. Every citizen shares a
-            protected daily rhythm, guaranteed schooling, and fair justice.
-          </p>
+        {/* Crisis Backstory & 150-Year Timeline */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+          <div className="lg:col-span-6 space-y-4">
+            <p className="text-xs font-semibold uppercase tracking-widest text-[#7F1D1D]">
+              {CRISIS_BACKGROUND.kicker}
+            </p>
+            <h2 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-stone-900 text-balance">
+              {CRISIS_BACKGROUND.heading}
+            </h2>
+            <div className="space-y-4 pt-1 text-base leading-relaxed text-stone-700">
+              {CRISIS_BACKGROUND.paragraphs.map((paragraph, idx) => (
+                <p key={idx}>{paragraph}</p>
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-6 bg-white border border-stone-300/90 rounded-lg divide-y divide-stone-200">
+            {VOYAGE_TIMELINE.map((phase) => (
+              <div key={phase.era} className="p-6">
+                <p className="font-mono text-xs font-semibold text-[#7F1D1D] tabular-nums">
+                  {phase.era}
+                </p>
+                <h3 className="mt-1 font-display text-2xl font-semibold text-stone-900">
+                  {phase.title}
+                </h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-stone-700">
+                  {phase.summary}
+                </p>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* 01. Protected Schedule & Free-Dress Academy */}

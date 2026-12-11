@@ -3,6 +3,7 @@ import { ArrowRight, Compass, Lock } from 'lucide-react';
 import { DEFAULT_METADATA } from './data/contractData';
 import { createRoundLogoPng } from './utils/roundLogo';
 import { ShipLifeSection } from './components/ShipLifeSection';
+import { RulesExplainerSection } from './components/RulesExplainerSection';
 import { PrivateContractPage } from './components/PrivateContractPage';
 import arkExteriorImg from './assets/images/proanship_ark_exterior_1797028866582.jpg';
 
@@ -93,6 +94,12 @@ export default function App() {
               >
                 Life Aboard
               </a>
+              <a
+                href="#rules"
+                className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
+              >
+                All 10 Rules
+              </a>
             </nav>
           ) : (
             <nav
@@ -112,6 +119,13 @@ export default function App() {
                 className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Life Aboard
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPublic('rules')}
+                className="hover:text-stone-950 hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                All 10 Rules
               </button>
             </nav>
           )}
@@ -200,24 +214,22 @@ export default function App() {
 
                     <div className="mt-8 flex flex-wrap items-center gap-5">
                       <a
-                        href="#life-aboard"
+                        href="#rules"
                         className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] rounded-md transition-colors whitespace-nowrap"
                       >
-                        <span>Explore Life Aboard</span>
+                        <span>Read All 10 Rules</span>
                         <ArrowRight
                           className="w-4 h-4 shrink-0"
                           aria-hidden="true"
                         />
                       </a>
 
-                      <button
-                        type="button"
-                        onClick={navigateToPrivate}
-                        className="inline-flex items-center gap-1.5 text-sm font-semibold text-stone-800 hover:text-[#7F1D1D] hover:underline underline-offset-4 transition-colors whitespace-nowrap cursor-pointer"
+                      <a
+                        href="#life-aboard"
+                        className="text-sm font-semibold text-stone-800 hover:text-[#7F1D1D] hover:underline underline-offset-4 transition-colors whitespace-nowrap"
                       >
-                        <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Private Contract &amp; Cabin Cards</span>
-                      </button>
+                        How the Society Works
+                      </a>
                     </div>
                   </div>
 
@@ -312,6 +324,9 @@ export default function App() {
 
             {/* Life Aboard Proanship Showcase */}
             <ShipLifeSection />
+
+            {/* Complete 10 Rules Explained */}
+            <RulesExplainerSection />
           </>
         )}
       </main>
@@ -356,6 +371,18 @@ export default function App() {
               className="hover:text-stone-950"
             >
               Life Aboard
+            </a>
+            <a
+              href="#rules"
+              onClick={(e) => {
+                if (view === 'private') {
+                  e.preventDefault();
+                  navigateToPublic('rules');
+                }
+              }}
+              className="hover:text-stone-950"
+            >
+              All 10 Rules
             </a>
             <button
               type="button"
