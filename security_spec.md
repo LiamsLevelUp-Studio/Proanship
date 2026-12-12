@@ -1,0 +1,22 @@
+# Security Specification & Dirty Dozen Payload Suite
+
+## 1. Data Invariants
+1. **Owner-Isolated Citizen PII**: `/citizens/{uid}` documents contain `email`, `gradeLetter`, `creditScore`, `creditBalance`, `advisorNotes`, and `cabinId`. Only the matching verified user (`request.auth.uid == uid`) or a verified Ship Administrator (`isAdmin()`) may `get` the document; only `isAdmin()` may `list` `/citizens`.
+2. **No Self-Privilege or Self-Score Escalation**: When a non-admin citizen creates `/citizens/{uid}`, all administrative fields (`gradeLetter`, `gradePercent`, `creditScore`, `creditBalance`, `stipendCredits`, `cabinId`, `boardingStatus`, `contractSigned`, `meritPoints`, `attendancePct`, `infractionsCount`, `advisorNotes`) MUST match the fixed initial onboarding defaults. When a non-admin citizen updates `/citizens/{uid}`, `affectedKeys()` is strictly restricted to `['displayName', 'bio', 'favoriteDeck', 'updatedAt']`.
+3. **Email Verification Gate**: Every authenticated read/write requires `request.auth.token.email_verified == true`.
+4. **Immutable Ownership & Server Timestamps**: `uid`, `email`, and `createdAt` cannot change after creation, and `createdAt`/`updatedAt` must equal `request.time`.
+5. **Admin-Only Manifest & Charter**: `/roster/{entryId}` and `/charter/{docId}` are exclusively accessible to `isAdmin()`. `/admins/{uid}` is writable only by the bootstrapped primary admin (`proanfunyt@gmail.com`).
+
+## 2. Dirty Dozen Adversarial Payloads (Expected: `PERMISSION_DENIED`)
+1. **Unauthenticated Citizen Read**: Unauthenticated client requests `get /citizens/userA`.
+2. **Cross-User PII Read**: Signed-in `userB` requests `get /citizens/userA`.
+3. **Non-Admin Citizen Directory Scrape**: Signed-in `userB` runs `list /citizens`.
+4. **Self-Grade Escalation on Signup**: Signed-in `userB` creates `/citizens/userB` with `gradeLetter: "A"`, `gradePercent: 100`.
+5. **Self-Credit-Score Escalation on Update**: Signed-in `userB` updates `/citizens/userB` setting `creditScore: 850` or `creditBalance: 500000`.
+6. **Shadow Ghost Field Injection**: Signed-in `userB` updates `/citizens/userB` with `{ displayName: "B", updatedAt: serverTimestamp(), isAdmin: true }`.
+7. **Unverified Admin Email Spoof**: User with `email: "proanfunyt@gmail.com"` and `email_verified: false` tries to list `/citizens`.
+8. **Fake Timestamp Backdating**: Admin or user tries to write `updatedAt: "2020-01-01T00:00:00Z"` instead of `request.time`.
+9. **Path ID Poisoning**: User tries to create `/citizens/invalid..id..1500chars` failing `isValidId()`.
+10. **Non-Admin Roster Tampering**: Signed-in regular citizen tries to `get`, `list`, or `create` `/roster/entry1`.
+11. **Non-Admin Self-Promotion to `/admins`**: Signed-in `userB` tries to create `/admins/userB`.
+12. **Out-of-Bounds Credit Score Value**: Admin attempts to update `creditScore: 9999` (outside `300..850`) or `gradePercent: 150` (outside `0..100`).

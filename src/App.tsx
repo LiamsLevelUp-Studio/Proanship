@@ -1,27 +1,74 @@
 import React, { useEffect, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
 import { ArrowRight, Compass, Lock } from 'lucide-react';
 import { DEFAULT_METADATA } from './data/contractData';
+import { auth } from './firebase';
+import { checkIsAdmin } from './utils/citizenRecords';
 import { createRoundLogoPng } from './utils/roundLogo';
 import { ShipLifeSection } from './components/ShipLifeSection';
 import { AboutShipSection } from './components/AboutShipSection';
 import { RulesExplainerSection } from './components/RulesExplainerSection';
 import { PrivateContractPage } from './components/PrivateContractPage';
+import { CitizenAccountPage } from './components/CitizenAccountPage';
 import arkExteriorImg from './assets/images/proanship_ark_exterior_1797028866582.jpg';
 
-type AppView = 'public' | 'private';
+type AppView = 'public' | 'account' | 'private';
 
-function getInitialView(): AppView {
-  if (typeof window !== 'undefined' && window.location.hash === '#/contract') {
-    return 'private';
-  }
+function getViewFromHash(): AppView {
+  if (typeof window === 'undefined') return 'public';
+  if (window.location.hash === '#/contract') return 'private';
+  if (window.location.hash === '#/account') return 'account';
   return 'public';
 }
 
 export default function App() {
-  const [view, setView] = useState<AppView>(getInitialView);
-  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [view, setView] = useState<AppView>(getViewFromHash);
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [, setAuthTick] = useState(0);
+
   const [roundLogoUrl, setRoundLogoUrl] = useState<string | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      if (!firebaseUser) {
+        setIsAdmin(false);
+        setAuthReady(true);
+        return;
+      }
+      checkIsAdmin(firebaseUser)
+        .then((adminFlag) => {
+          setIsAdmin(adminFlag);
+          setAuthReady(true);
+        })
+        .catch(() => {
+          setIsAdmin(false);
+          setAuthReady(true);
+        });
+    });
+    return unsubscribe;
+  }, []);
+
+  const refreshAuthState = async () => {
+    const current = auth.currentUser;
+    if (!current) {
+      setUser(null);
+      setIsAdmin(false);
+      return;
+    }
+    await current.reload();
+    await current.getIdToken(true);
+    const refreshed = auth.currentUser;
+    setUser(refreshed);
+    if (refreshed) {
+      const adminFlag = await checkIsAdmin(refreshed).catch(() => false);
+      setIsAdmin(adminFlag);
+    }
+    setAuthTick((t) => t + 1);
+  };
 
   useEffect(() => {
     let active = true;
@@ -36,7 +83,8 @@ export default function App() {
     createRoundLogoPng(128)
       .then((res) => {
         if (!active || typeof document === 'undefined') return;
-        let iconLink = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+        let iconLink =
+          document.querySelector<HTMLLinkElement>("link[rel='icon']");
         if (!iconLink) {
           iconLink = document.createElement('link');
           iconLink.rel = 'icon';
@@ -56,7 +104,7 @@ export default function App() {
 
   useEffect(() => {
     const onHashChange = () => {
-      setView(window.location.hash === '#/contract' ? 'private' : 'public');
+      setView(getViewFromHash());
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -68,13 +116,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const navigateToAccount = () => {
+    window.location.hash = '#/account';
+    setView('account');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const navigateToPublic = (sectionId?: string) => {
     window.location.hash = sectionId ? `#${sectionId}` : '#mission';
     setView('public');
-  };
-
-  const handleLock = () => {
-    setAuthToken(null);
   };
 
   return (
@@ -85,7 +135,7 @@ export default function App() {
           <a
             href="#mission"
             onClick={(e) => {
-              if (view === 'private') {
+              if (view !== 'public') {
                 e.preventDefault();
                 navigateToPublic('mission');
               }
@@ -124,10 +174,17 @@ export default function App() {
               >
                 All 10 Rules
               </a>
+              <button
+                type="button"
+                onClick={navigateToAccount}
+                className="hover:text-[#7F1D1D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer font-semibold"
+              >
+                {user ? 'My Account' : 'Sign In'}
+              </button>
             </nav>
           ) : (
             <nav
-              aria-label="Private page navigation"
+              aria-label="Workspace navigation"
               className="hidden md:flex items-center gap-7 text-sm font-medium text-stone-600"
             >
               <button
@@ -158,11 +215,28 @@ export default function App() {
               >
                 All 10 Rules
               </button>
+              <button
+                type="button"
+                onClick={navigateToAccount}
+                className={`hover:text-[#7F1D1D] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer font-semibold ${
+                  view === 'account' ? 'text-[#7F1D1D] underline' : ''
+                }`}
+              >
+                {user ? 'My Account' : 'Sign In'}
+              </button>
             </nav>
           )}
 
           <div className="shrink-0">
-            {view === 'public' ? (
+            {view === 'private' ? (
+              <button
+                type="button"
+                onClick={() => navigateToPublic('mission')}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-stone-900 bg-white border border-stone-300 hover:bg-stone-100 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <span>Back to Site</span>
+              </button>
+            ) : (
               <button
                 type="button"
                 onClick={navigateToPrivate}
@@ -170,14 +244,6 @@ export default function App() {
               >
                 <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>Private Access</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => navigateToPublic('mission')}
-                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-stone-900 bg-white border border-stone-300 hover:bg-stone-100 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <span>Back to Site</span>
               </button>
             )}
           </div>
@@ -187,10 +253,22 @@ export default function App() {
       <main className="flex-1">
         {view === 'private' ? (
           <PrivateContractPage
-            authToken={authToken}
+            user={user}
+            authReady={authReady}
+            isAdmin={isAdmin}
             roundLogoUrl={roundLogoUrl}
-            onAuthenticated={(token) => setAuthToken(token)}
-            onLock={handleLock}
+            onRefreshAuth={refreshAuthState}
+            onOpenCitizenPortal={navigateToAccount}
+            onBackPublic={() => navigateToPublic('mission')}
+          />
+        ) : view === 'account' ? (
+          <CitizenAccountPage
+            user={user}
+            authReady={authReady}
+            isAdmin={isAdmin}
+            roundLogoUrl={roundLogoUrl}
+            onRefreshAuth={refreshAuthState}
+            onOpenPrivateAccess={navigateToPrivate}
             onBackPublic={() => navigateToPublic('mission')}
           />
         ) : (
@@ -261,6 +339,14 @@ export default function App() {
                       >
                         Explore the Ship
                       </a>
+
+                      <button
+                        type="button"
+                        onClick={navigateToAccount}
+                        className="text-sm font-semibold text-[#7F1D1D] hover:underline underline-offset-4 transition-colors whitespace-nowrap cursor-pointer"
+                      >
+                        {user ? 'Open My Account' : 'Citizen Sign In'}
+                      </button>
                     </div>
                   </div>
 
@@ -385,7 +471,7 @@ export default function App() {
             <a
               href="#mission"
               onClick={(e) => {
-                if (view === 'private') {
+                if (view !== 'public') {
                   e.preventDefault();
                   navigateToPublic('mission');
                 }
@@ -397,7 +483,7 @@ export default function App() {
             <a
               href="#about-ship"
               onClick={(e) => {
-                if (view === 'private') {
+                if (view !== 'public') {
                   e.preventDefault();
                   navigateToPublic('about-ship');
                 }
@@ -409,7 +495,7 @@ export default function App() {
             <a
               href="#life-aboard"
               onClick={(e) => {
-                if (view === 'private') {
+                if (view !== 'public') {
                   e.preventDefault();
                   navigateToPublic('life-aboard');
                 }
@@ -421,7 +507,7 @@ export default function App() {
             <a
               href="#rules"
               onClick={(e) => {
-                if (view === 'private') {
+                if (view !== 'public') {
                   e.preventDefault();
                   navigateToPublic('rules');
                 }
@@ -430,6 +516,13 @@ export default function App() {
             >
               All 10 Rules
             </a>
+            <button
+              type="button"
+              onClick={navigateToAccount}
+              className="hover:text-[#7F1D1D] font-semibold cursor-pointer"
+            >
+              {user ? 'My Account' : 'Sign In'}
+            </button>
             <button
               type="button"
               onClick={navigateToPrivate}

@@ -1,0 +1,259 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: Default deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isPrimaryAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'proanfunyt@gmail.com';
+    }
+
+    function isAdmin() {
+      return isPrimaryAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedInt(val, minVal, maxVal) {
+      return val is int && val >= minVal && val <= maxVal;
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Helpers (Anti-Update-Gap)
+    // -------------------------------------------------------------------------
+    function isValidCitizenAccount(data, uid) {
+      return data.keys().hasAll([
+        'uid', 'email', 'displayName', 'bio', 'favoriteDeck',
+        'cabinId', 'deck', 'role', 'shipDuty',
+        'boardingStatus', 'contractSigned',
+        'gradeLetter', 'gradePercent', 'employmentStatus', 'stipendCredits',
+        'creditScore', 'creditBalance', 'meritPoints', 'attendancePct',
+        'infractionsCount', 'advisorNotes', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'email', 'displayName', 'bio', 'favoriteDeck',
+        'cabinId', 'deck', 'role', 'shipDuty',
+        'boardingStatus', 'contractSigned',
+        'gradeLetter', 'gradePercent', 'employmentStatus', 'stipendCredits',
+        'creditScore', 'creditBalance', 'meritPoints', 'attendancePct',
+        'infractionsCount', 'advisorNotes', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.uid) &&
+      data.uid == uid &&
+      isBoundedString(data.email, 3, 160) &&
+      isBoundedString(data.displayName, 1, 80) &&
+      isBoundedString(data.bio, 0, 240) &&
+      isBoundedString(data.favoriteDeck, 0, 48) &&
+      isBoundedString(data.cabinId, 1, 48) &&
+      isBoundedString(data.deck, 1, 48) &&
+      isBoundedString(data.role, 1, 60) &&
+      isBoundedString(data.shipDuty, 0, 80) &&
+      data.boardingStatus in ['Pending Contract', 'Boarded & Active', 'Honor Standing', 'Conduct Review'] &&
+      data.contractSigned is bool &&
+      data.gradeLetter in ['A', 'B', 'C', 'D', 'F'] &&
+      isBoundedInt(data.gradePercent, 0, 100) &&
+      data.employmentStatus in ['student', 'employed'] &&
+      isBoundedInt(data.stipendCredits, 0, 50000) &&
+      isBoundedInt(data.creditScore, 300, 850) &&
+      isBoundedInt(data.creditBalance, 0, 1000000) &&
+      isBoundedInt(data.meritPoints, 0, 10000) &&
+      isBoundedInt(data.attendancePct, 0, 100) &&
+      isBoundedInt(data.infractionsCount, 0, 100) &&
+      isBoundedString(data.advisorNotes, 0, 500) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isCitizenSelfCreateDefaults(data) {
+      return data.email == request.auth.token.email &&
+        data.cabinId == 'Unassigned' &&
+        data.deck == 'Unassigned' &&
+        data.role == 'Student & Citizen' &&
+        data.shipDuty == 'General Academy' &&
+        data.boardingStatus == 'Pending Contract' &&
+        data.contractSigned == false &&
+        data.gradeLetter == 'B' &&
+        data.gradePercent == 85 &&
+        data.employmentStatus == 'student' &&
+        data.stipendCredits == 1950 &&
+        data.creditScore == 680 &&
+        data.creditBalance == 1950 &&
+        data.meritPoints == 50 &&
+        data.attendancePct == 100 &&
+        data.infractionsCount == 0 &&
+        data.advisorNotes == '';
+    }
+
+    function isValidRosterEntry(data) {
+      return data.keys().hasAll([
+        'name', 'cabinId', 'role', 'gradeLetter', 'creditScore', 'notes',
+        'createdBy', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'name', 'cabinId', 'role', 'gradeLetter', 'creditScore', 'notes',
+        'createdBy', 'createdAt', 'updatedAt'
+      ]) &&
+      isBoundedString(data.name, 1, 80) &&
+      isBoundedString(data.cabinId, 1, 48) &&
+      isBoundedString(data.role, 1, 60) &&
+      data.gradeLetter in ['A', 'B', 'C', 'D', 'F'] &&
+      isBoundedInt(data.creditScore, 300, 850) &&
+      isBoundedString(data.notes, 0, 300) &&
+      isValidId(data.createdBy) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidCharterState(data) {
+      return data.keys().hasAll(['metadata', 'rules', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['metadata', 'rules', 'updatedBy', 'updatedAt']) &&
+        data.metadata is map &&
+        data.rules is list &&
+        data.rules.size() >= 1 &&
+        data.rules.size() <= 20 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'addedBy', 'createdAt']) &&
+        isBoundedString(data.email, 3, 160) &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // Citizen Accounts: PII isolated to owner & admin; only admin can list or set scores/grades
+    match /citizens/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(uid) &&
+        isValidCitizenAccount(incoming(), uid) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(uid) && isCitizenSelfCreateDefaults(incoming()))
+        );
+
+      allow update: if isValidId(uid) &&
+        isValidCitizenAccount(incoming(), uid) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (
+            isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'bio', 'favoriteDeck', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Boarding Roster & Manual Cabin Cards: Admin-only
+    match /roster/{entryId} {
+      allow get: if isValidId(entryId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(entryId) &&
+        isAdmin() &&
+        isValidRosterEntry(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(entryId) &&
+        isAdmin() &&
+        isValidRosterEntry(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'cabinId', 'role', 'gradeLetter', 'creditScore', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    // Word Contract Metadata & Rules: Admin-only
+    match /charter/{docId} {
+      allow get: if isValidId(docId) && isAdmin();
+      allow list: if false;
+
+      allow create: if isValidId(docId) &&
+        isAdmin() &&
+        isValidCharterState(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(docId) &&
+        isAdmin() &&
+        isValidCharterState(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'metadata', 'rules', 'updatedBy', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Admin Role Grants: Primary admin manages additional admins
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isPrimaryAdmin());
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isValidId(uid) &&
+        isPrimaryAdmin() &&
+        isValidAdminRole(incoming()) &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidId(uid) && isPrimaryAdmin();
+    }
+  }
+}

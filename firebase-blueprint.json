@@ -1,0 +1,304 @@
+{
+  "entities": {
+    "CitizenAccount": {
+      "title": "CitizenAccount",
+      "description": "Proanship passenger and student account storing identity, cabin assignment, academic grades, credit score, stipend credits, conduct metrics, and advisor notes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID of the citizen."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified account email address."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Citizen display name shown on cabin card and portal."
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 240,
+          "description": "Short personal bio or shipboard interests."
+        },
+        "favoriteDeck": {
+          "type": "string",
+          "maxLength": 48,
+          "description": "Citizen preferred ship deck or activity area."
+        },
+        "cabinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Assigned residential cabin identifier."
+        },
+        "deck": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Assigned residential deck name."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Citizen role aboard Proanship."
+        },
+        "shipDuty": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Assigned academy track, club, or ship duty."
+        },
+        "boardingStatus": {
+          "type": "string",
+          "enum": [
+            "Pending Contract",
+            "Boarded & Active",
+            "Honor Standing",
+            "Conduct Review"
+          ],
+          "description": "Current boarding and citizen standing status."
+        },
+        "contractSigned": {
+          "type": "boolean",
+          "description": "Whether the citizen has signed the 150-year charter."
+        },
+        "gradeLetter": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "F"],
+          "description": "Academic standing grade letter."
+        },
+        "gradePercent": {
+          "type": "integer",
+          "description": "Numeric academic average from 0 to 100."
+        },
+        "employmentStatus": {
+          "type": "string",
+          "enum": ["student", "employed"],
+          "description": "Whether citizen receives student stipend or job salary."
+        },
+        "stipendCredits": {
+          "type": "integer",
+          "description": "Monthly living stipend or salary credits (0 to 50000)."
+        },
+        "creditScore": {
+          "type": "integer",
+          "description": "Shipboard citizen credit score (300 to 850)."
+        },
+        "creditBalance": {
+          "type": "integer",
+          "description": "Available shipboard credit balance (0 to 1000000)."
+        },
+        "meritPoints": {
+          "type": "integer",
+          "description": "Positive community merit points (0 to 10000)."
+        },
+        "attendancePct": {
+          "type": "integer",
+          "description": "On-time 10:00 AM attendance percentage (0 to 100)."
+        },
+        "infractionsCount": {
+          "type": "integer",
+          "description": "Logged rule infraction count (0 to 100)."
+        },
+        "advisorNotes": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Administrator and academic advisor feedback notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when account record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "bio",
+        "favoriteDeck",
+        "cabinId",
+        "deck",
+        "role",
+        "shipDuty",
+        "boardingStatus",
+        "contractSigned",
+        "gradeLetter",
+        "gradePercent",
+        "employmentStatus",
+        "stipendCredits",
+        "creditScore",
+        "creditBalance",
+        "meritPoints",
+        "attendancePct",
+        "infractionsCount",
+        "advisorNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RosterEntry": {
+      "title": "RosterEntry",
+      "description": "Admin-managed boarding roster and cabin card entry.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "Passenger full name."
+        },
+        "cabinId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "description": "Assigned cabin ID."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Role aboard Proanship."
+        },
+        "gradeLetter": {
+          "type": "string",
+          "enum": ["A", "B", "C", "D", "F"],
+          "description": "Assigned grade letter."
+        },
+        "creditScore": {
+          "type": "integer",
+          "description": "Assigned credit score (300 to 850)."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Optional boarding note."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who created this entry."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "name",
+        "cabinId",
+        "role",
+        "gradeLetter",
+        "creditScore",
+        "notes",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CharterState": {
+      "title": "CharterState",
+      "description": "Admin-customized Word contract metadata and rule text.",
+      "type": "object",
+      "properties": {
+        "metadata": {
+          "type": "object",
+          "description": "Charter metadata fields used for Word and PNG export."
+        },
+        "rules": {
+          "type": "array",
+          "description": "Bounded list of up to 20 charter rules."
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Admin UID who updated charter settings."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the update."
+        }
+      },
+      "required": ["metadata", "rules", "updatedBy", "updatedAt"]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Explicit administrator role grant keyed by UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Admin email address."
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Primary admin UID who added this admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when admin role was granted."
+        }
+      },
+      "required": ["email", "addedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/citizens/{uid}": {
+      "schema": {
+        "$ref": "#/entities/CitizenAccount"
+      },
+      "description": "Citizen accounts storing grades, credit scores, stipend credits, cabin IDs, and conduct records. Readable and partially editable by owner; fully managed by Ship Administrators."
+    },
+    "/roster/{entryId}": {
+      "schema": {
+        "$ref": "#/entities/RosterEntry"
+      },
+      "description": "Admin-only boarding roster and manual cabin card entries."
+    },
+    "/charter/{docId}": {
+      "schema": {
+        "$ref": "#/entities/CharterState"
+      },
+      "description": "Admin-only customized Word charter metadata and rules."
+    },
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminRole"
+      },
+      "description": "Additional Ship Administrator role grants managed by the primary owner."
+    }
+  }
+}
