@@ -68,7 +68,10 @@ import {
   YEAR_GROUPS,
   YearGroup,
 } from '../utils/citizenRecords';
-import { generateBoardingCardPng } from '../utils/exportCardPng';
+import {
+  generateBlankCitizenshipSheetPng,
+  generateBoardingCardPng,
+} from '../utils/exportCardPng';
 import { generateContractDocx } from '../utils/exportDocx';
 import { ContractWorkbench } from './ContractWorkbench';
 
@@ -131,6 +134,8 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   const [addingManifest, setAddingManifest] = useState(false);
   const [addedOk, setAddedOk] = useState(false);
   const [isSavingPng, setIsSavingPng] = useState(false);
+  const [isSavingBlankCard, setIsSavingBlankCard] = useState(false);
+  const [isSavingBlankSheet, setIsSavingBlankSheet] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   // Contract Workbench state
@@ -601,6 +606,40 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       URL.revokeObjectURL(url);
     } finally {
       setIsSavingPng(false);
+    }
+  };
+
+  const handleDownloadBlankCard = async () => {
+    setIsSavingBlankCard(true);
+    try {
+      const blob = await generateBoardingCardPng(metadata, { blank: true });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'proanship_blank_citizenship_card.png';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsSavingBlankCard(false);
+    }
+  };
+
+  const handleDownloadBlankSheet = async () => {
+    setIsSavingBlankSheet(true);
+    try {
+      const blob = await generateBlankCitizenshipSheetPng(metadata);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'proanship_blank_citizenship_cards_4up.png';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsSavingBlankSheet(false);
     }
   };
 
@@ -2068,18 +2107,51 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       {/* TAB 2: Cabin Cards & Boarding Roster */}
       {activeTab === 'cards' && (
         <section className="no-print max-w-[1340px] mx-auto px-4 sm:px-6 pt-10">
-          <div className="mb-8 max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-widest text-[#7F1D1D]">
-              Private Boarding Studio · Owner Only
-            </p>
-            <h1 className="mt-1 font-display text-3xl sm:text-4xl font-semibold text-stone-900 text-balance">
-              Create Cabin Cards &amp; Boarding Roster
-            </h1>
-            <p className="mt-2 text-sm text-stone-600 leading-relaxed">
-              Write a passenger’s Name, Cabin ID, Grade, and Credit Score below
-              to save them to your cloud roster, sync with the 1-page Word
-              contract, or download their PNG Cabin Card.
-            </p>
+          <div className="mb-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-widest text-[#7F1D1D]">
+                Private Boarding Studio · Owner Only
+              </p>
+              <h1 className="mt-1 font-display text-3xl sm:text-4xl font-semibold text-stone-900 text-balance">
+                Create Cabin Cards &amp; Boarding Roster
+              </h1>
+              <p className="mt-2 text-sm text-stone-600 leading-relaxed">
+                Write a passenger’s Name, Cabin ID, Grade, and Credit Score
+                below to save them to your cloud roster, sync with the 1-page
+                Word contract, or download blank citizenship cards for hand
+                printing.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => void handleDownloadBlankCard()}
+                disabled={isSavingBlankCard}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-[#7F1D1D] bg-white hover:bg-[#FAF6F0] border border-[#7F1D1D]/40 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {isSavingBlankCard
+                    ? 'Rendering Blank...'
+                    : 'Blank Citizenship Card (.png)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleDownloadBlankSheet()}
+                disabled={isSavingBlankSheet}
+                className="inline-flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {isSavingBlankSheet
+                    ? 'Rendering 4-Card Sheet...'
+                    : '4-Card Blank Sheet (.png)'}
+                </span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
