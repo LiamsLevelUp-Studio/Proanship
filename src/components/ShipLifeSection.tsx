@@ -14,37 +14,37 @@ interface GradeTier {
 
 const GRADE_TIERS: GradeTier[] = [
   {
-    grade: 'A',
-    range: '90% – 100%',
+    grade: '8 – 9',
+    range: 'Exceptional GCSE Band (9+, 9, 8+)',
     monthlyCredits: 2400,
-    standing: 'Honors Research Stipend',
-    note: 'Highest living allowance plus priority access to specialty workshops and lab equipment.',
+    standing: 'Honours Flight Path Stipend',
+    note: 'Highest living allowance plus priority access to specialty workshops, research labs, and observatory slots.',
   },
   {
-    grade: 'B',
-    range: '80% – 89%',
+    grade: '6 – 7',
+    range: 'High Merit GCSE Band (7+, 7, 6)',
     monthlyCredits: 1950,
-    standing: 'Merit Scholar Stipend',
-    note: 'Comfortable living allowance supporting full personal recreation and creative projects.',
+    standing: 'Upper Merit Stipend',
+    note: 'Comfortable living allowance supporting full personal recreation, hobbies, and creative academy projects.',
   },
   {
-    grade: 'C',
-    range: '70% – 79%',
+    grade: '4 – 5',
+    range: 'Strong & Standard Pass (5+, 5, 4)',
     monthlyCredits: 1550,
     standing: 'Standard Citizen Stipend',
-    note: 'Full baseline allowance covering personal supplies, social commons, and leisure.',
+    note: 'Full baseline allowance covering personal supplies, social commons, and evening recreation across the ship.',
   },
   {
-    grade: 'D',
-    range: '60% – 69%',
+    grade: '1 – 3',
+    range: 'Developing Band (3+, 2, 1)',
     monthlyCredits: 1250,
     standing: 'Guided Support Stipend',
-    note: 'Covers everyday needs while pairing the student with supportive tutoring to raise grades.',
+    note: 'Covers everyday personal needs while pairing the student with supportive tutoring to climb their flight path.',
   },
 ];
 
 export const ShipLifeSection: React.FC = () => {
-  const [selectedGrade, setSelectedGrade] = useState<string>('A');
+  const [selectedGrade, setSelectedGrade] = useState<string>('8 – 9');
   const [isEmployed, setIsEmployed] = useState<boolean>(false);
   const [schoolImgFailed, setSchoolImgFailed] = useState(false);
   const [commonsImgFailed, setCommonsImgFailed] = useState(false);
@@ -171,13 +171,13 @@ export const ShipLifeSection: React.FC = () => {
                 02. Economic Fairness · Rule 5
               </p>
               <h3 className="font-display text-2xl sm:text-3xl font-semibold text-stone-900 text-balance">
-                Grade-Based Living Stipend Calculator
+                English 9–1 Grade Stipend Calculator
               </h3>
               <p className="text-sm leading-relaxed text-stone-700">
-                Because working is optional while schooling is mandatory, anyone
-                without a job receives a monthly credit allowance until they
-                choose employment—with the amount determined fairly by their
-                school grades.
+                Because working is optional while schooling (Years 7–13) is
+                mandatory, anyone without a job receives a monthly credit
+                allowance until they choose employment—scaled fairly by their
+                English 9–1 flight-path grades.
               </p>
 
               <div className="pt-2 space-y-3">
@@ -212,7 +212,7 @@ export const ShipLifeSection: React.FC = () => {
                 {!isEmployed && (
                   <div className="pt-1">
                     <p className="text-xs font-semibold uppercase tracking-wider text-stone-500 mb-2">
-                      Select Academic Grade Standing
+                      Select GCSE 9–1 Grade Band
                     </p>
                     <div className="grid grid-cols-4 gap-2">
                       {GRADE_TIERS.map((tier) => (
@@ -263,7 +263,7 @@ export const ShipLifeSection: React.FC = () => {
                   <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-stone-300/70 pb-4">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                        Grade {activeTier.grade} ({activeTier.range}) ·{' '}
+                        Grades {activeTier.grade} ({activeTier.range}) ·{' '}
                         {activeTier.standing}
                       </p>
                       <p className="mt-1 font-display text-2xl font-semibold text-stone-900">

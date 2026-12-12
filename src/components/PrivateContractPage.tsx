@@ -36,6 +36,8 @@ import {
   AdminCitizenPatch,
   adminDeleteCitizenAccount,
   adminUpdateCitizenAccount,
+  ATL_RATINGS,
+  AtlRating,
   BOARDING_STATUSES,
   BoardingStatus,
   CitizenAccount,
@@ -45,19 +47,33 @@ import {
   fetchAllCitizenAccounts,
   fetchCharterState,
   fetchRosterEntries,
+  FLIGHT_PATH_STATUSES,
+  FlightPathStatus,
+  formatGradeDisplay,
   getCreditTier,
+  getGradeBandDescription,
+  getKeyStageLabel,
   getRecommendedStipend,
-  GRADE_LETTERS,
-  GradeLetter,
+  GRADE_BANDS,
+  GradeBand,
+  GradeModifier,
+  parseGradeDisplay,
   PRIMARY_ADMIN_EMAIL,
   RosterEntry,
   saveCharterState,
+  subscribeToCitizenAccounts,
+  subscribeToRosterEntries,
+  VALIDATION_STATUSES,
+  ValidationStatus,
+  YEAR_GROUPS,
+  YearGroup,
 } from '../utils/citizenRecords';
 import { generateBoardingCardPng } from '../utils/exportCardPng';
 import { generateContractDocx } from '../utils/exportDocx';
 import { ContractWorkbench } from './ContractWorkbench';
 
 type PrivateTab = 'accounts' | 'cards' | 'contract';
+type CitizenFilter = 'All' | 'Needs Action' | YearGroup;
 
 interface PrivateContractPageProps {
   user: User | null;
@@ -90,20 +106,26 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   const [citizens, setCitizens] = useState<CitizenAccount[]>([]);
   const [selectedUid, setSelectedUid] = useState<string | null>(null);
   const [citizenSearch, setCitizenSearch] = useState('');
-  const [gradeFilter, setGradeFilter] = useState<'All' | GradeLetter>('All');
+  const [citizenFilter, setCitizenFilter] = useState<CitizenFilter>('All');
   const [loadingAdminData, setLoadingAdminData] = useState(false);
 
   // Citizen editor state
   const [draft, setDraft] = useState<AdminCitizenPatch | null>(null);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [savingCitizen, setSavingCitizen] = useState(false);
   const [citizenSavedBanner, setCitizenSavedBanner] = useState<string | null>(
     null
   );
+  const [citizenSaveError, setCitizenSaveError] = useState<string | null>(null);
+  const [adminLoadError, setAdminLoadError] = useState<string | null>(null);
+  const [refreshingList, setRefreshingList] = useState(false);
   const [confirmDeleteUid, setConfirmDeleteUid] = useState<string | null>(null);
 
   // Roster & Cabin Card state
   const [roster, setRoster] = useState<RosterEntry[]>([]);
-  const [rosterGrade, setRosterGrade] = useState<GradeLetter>('A');
+  const [rosterYearGroup, setRosterYearGroup] = useState<YearGroup>('Year 9');
+  const [rosterGradeBand, setRosterGradeBand] = useState<GradeBand>('7');
+  const [rosterGradeMod, setRosterGradeMod] = useState<GradeModifier>('');
   const [rosterCreditScore, setRosterCreditScore] = useState<number>(740);
   const [rosterNotes, setRosterNotes] = useState<string>('');
   const [addingManifest, setAddingManifest] = useState(false);
@@ -119,50 +141,99 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   const [exportError, setExportError] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
 
+  const selectedUidRef = React.useRef<string | null>(null);
+  selectedUidRef.current = selectedUid;
+  const draftDirtyRef = React.useRef<boolean>(false);
+  draftDirtyRef.current = draftDirty;
+
   useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
     let active = true;
     setLoadingAdminData(true);
+    setAdminLoadError(null);
 
-    Promise.all([
-      fetchAllCitizenAccounts(),
-      fetchRosterEntries(),
-      fetchCharterState(),
-    ])
-      .then(([citizenList, rosterList, charterState]) => {
+    const unsubCitizens = subscribeToCitizenAccounts(
+      (citizenList) => {
         if (!active) return;
         setCitizens(citizenList);
-        if (citizenList.length > 0) {
+        setLoadingAdminData(false);
+
+        const curSelected = selectedUidRef.current;
+        if (citizenList.length === 0) {
+          setSelectedUid(null);
+          setDraft(null);
+          setDraftDirty(false);
+          return;
+        }
+        const match = curSelected
+          ? citizenList.find((c) => c.uid === curSelected)
+          : undefined;
+        if (!match) {
           const first = citizenList[0];
           setSelectedUid(first.uid);
           setDraft(accountToPatch(first));
+          setDraftDirty(false);
+        } else if (!draftDirtyRef.current) {
+          setDraft(accountToPatch(match));
         }
+      },
+      () => {
+        if (!active) return;
+        setAdminLoadError(
+          'Could not sync live citizen accounts. Click Refresh to try again.'
+        );
+        setLoadingAdminData(false);
+      }
+    );
+
+    const unsubRoster = subscribeToRosterEntries(
+      (rosterList) => {
+        if (!active) return;
         setRoster(rosterList);
+      },
+      () => {
+        if (!active) return;
+      }
+    );
+
+    fetchCharterState()
+      .then((charterState) => {
+        if (!active) return;
         setMetadata(charterState.metadata);
         setRules(charterState.rules);
-        setLoadingAdminData(false);
       })
       .catch(() => {
-        if (!active) return;
-        setLoadingAdminData(false);
+        // Keep defaults if offline
       });
 
     return () => {
       active = false;
+      unsubCitizens();
+      unsubRoster();
     };
   }, [authReady, user, isAdmin]);
 
   function accountToPatch(c: CitizenAccount): AdminCitizenPatch {
     return {
       displayName: c.displayName,
+      yearGroup: c.yearGroup,
+      tutorGroup: c.tutorGroup,
+      enrollmentLocked: c.enrollmentLocked,
+      validationStatus: c.validationStatus,
+      changeRequestStatus: c.changeRequestStatus,
+      requestedYearGroup: c.requestedYearGroup,
+      requestedReason: c.requestedReason,
       cabinId: c.cabinId,
       deck: c.deck,
       role: c.role,
       shipDuty: c.shipDuty,
       boardingStatus: c.boardingStatus,
       contractSigned: c.contractSigned,
-      gradeLetter: c.gradeLetter,
-      gradePercent: c.gradePercent,
+      gradeBand: c.gradeBand,
+      gradeDisplay: c.gradeDisplay,
+      targetGrade: c.targetGrade,
+      flightPathStatus: c.flightPathStatus,
+      atlRating: c.atlRating,
       employmentStatus: c.employmentStatus,
       stipendCredits: c.stipendCredits,
       creditScore: c.creditScore,
@@ -174,26 +245,73 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     };
   }
 
+  const updateDraft = (next: AdminCitizenPatch) => {
+    setDraft(next);
+    setDraftDirty(true);
+  };
+
   const handleSelectCitizen = (c: CitizenAccount) => {
     setSelectedUid(c.uid);
     setDraft(accountToPatch(c));
+    setDraftDirty(false);
     setConfirmDeleteUid(null);
     setCitizenSavedBanner(null);
+    setCitizenSaveError(null);
+  };
+
+  const handleManualRefresh = async () => {
+    if (!user || !isAdmin) return;
+    setRefreshingList(true);
+    setAdminLoadError(null);
+    try {
+      const [citizenList, rosterList] = await Promise.all([
+        fetchAllCitizenAccounts(),
+        fetchRosterEntries(),
+      ]);
+      setCitizens(citizenList);
+      setRoster(rosterList);
+      const match = selectedUid
+        ? citizenList.find((c) => c.uid === selectedUid)
+        : citizenList[0];
+      if (match) {
+        setSelectedUid(match.uid);
+        setDraft(accountToPatch(match));
+        setDraftDirty(false);
+      }
+      setSaveBanner('Synced with Firestore just now');
+      setTimeout(() => setSaveBanner(null), 3000);
+    } catch {
+      setAdminLoadError(
+        'Could not refresh records. Make sure you are signed in as proanfunyt@gmail.com.'
+      );
+    } finally {
+      setRefreshingList(false);
+    }
   };
 
   const filteredCitizens = useMemo(() => {
     const q = citizenSearch.trim().toLowerCase();
     return citizens.filter((c) => {
-      if (gradeFilter !== 'All' && c.gradeLetter !== gradeFilter) return false;
+      if (citizenFilter === 'Needs Action') {
+        if (
+          c.validationStatus !== 'Pending Validation' &&
+          c.changeRequestStatus !== 'Pending Review'
+        ) {
+          return false;
+        }
+      } else if (citizenFilter !== 'All' && c.yearGroup !== citizenFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         c.displayName.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
         c.cabinId.toLowerCase().includes(q) ||
-        c.role.toLowerCase().includes(q)
+        c.tutorGroup.toLowerCase().includes(q) ||
+        c.yearGroup.toLowerCase().includes(q)
       );
     });
-  }, [citizens, citizenSearch, gradeFilter]);
+  }, [citizens, citizenSearch, citizenFilter]);
 
   const selectedCitizen = useMemo(
     () => citizens.find((c) => c.uid === selectedUid) ?? null,
@@ -202,15 +320,21 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
 
   const accountStats = useMemo(() => {
     const total = citizens.length;
+    const needsAction = citizens.filter(
+      (c) =>
+        c.validationStatus === 'Pending Validation' ||
+        c.changeRequestStatus === 'Pending Review'
+    ).length;
     const avgCredit =
       total > 0
         ? Math.round(
             citizens.reduce((acc, c) => acc + c.creditScore, 0) / total
           )
         : 0;
-    const signed = citizens.filter((c) => c.contractSigned).length;
-    const honors = citizens.filter((c) => c.gradeLetter === 'A').length;
-    return { total, avgCredit, signed, honors };
+    const topScholars = citizens.filter((c) =>
+      ['9', '8', '7'].includes(c.gradeBand)
+    ).length;
+    return { total, needsAction, avgCredit, topScholars };
   }, [citizens]);
 
   const handleGoogleSignIn = async () => {
@@ -270,6 +394,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     if (!selectedCitizen || !draft) return;
     setSavingCitizen(true);
     setCitizenSavedBanner(null);
+    setCitizenSaveError(null);
     try {
       await adminUpdateCitizenAccount(selectedCitizen.uid, draft);
       setCitizens((prev) =>
@@ -277,24 +402,66 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
           c.uid === selectedCitizen.uid ? { ...c, ...draft } : c
         )
       );
+      setDraftDirty(false);
       setCitizenSavedBanner(`Saved ${draft.displayName}'s citizen record.`);
       setTimeout(() => setCitizenSavedBanner(null), 3500);
+    } catch (err) {
+      setCitizenSaveError(
+        err instanceof Error && err.message.includes('permission')
+          ? 'Save blocked by database permissions. Please ensure you are signed in with a verified proanfunyt@gmail.com account.'
+          : 'Could not save citizen record. Please verify fields and try again.'
+      );
+    } finally {
+      setSavingCitizen(false);
+    }
+  };
+
+  const handleQuickPatchSave = async (
+    patchUpdate: Partial<AdminCitizenPatch>,
+    bannerMsg: string
+  ) => {
+    if (!selectedCitizen || !draft) return;
+    const nextDraft: AdminCitizenPatch = { ...draft, ...patchUpdate };
+    setDraft(nextDraft);
+    setSavingCitizen(true);
+    setCitizenSavedBanner(null);
+    setCitizenSaveError(null);
+    try {
+      await adminUpdateCitizenAccount(selectedCitizen.uid, nextDraft);
+      setCitizens((prev) =>
+        prev.map((c) =>
+          c.uid === selectedCitizen.uid ? { ...c, ...nextDraft } : c
+        )
+      );
+      setDraftDirty(false);
+      setCitizenSavedBanner(bannerMsg);
+      setTimeout(() => setCitizenSavedBanner(null), 3500);
+    } catch {
+      setCitizenSaveError(
+        'Could not update validation status. Check your admin connection and try again.'
+      );
     } finally {
       setSavingCitizen(false);
     }
   };
 
   const handleDeleteCitizen = async (uid: string) => {
-    await adminDeleteCitizenAccount(uid);
-    const remaining = citizens.filter((c) => c.uid !== uid);
-    setCitizens(remaining);
-    setConfirmDeleteUid(null);
-    if (remaining.length > 0) {
-      setSelectedUid(remaining[0].uid);
-      setDraft(accountToPatch(remaining[0]));
-    } else {
-      setSelectedUid(null);
-      setDraft(null);
+    setCitizenSaveError(null);
+    try {
+      await adminDeleteCitizenAccount(uid);
+      const remaining = citizens.filter((c) => c.uid !== uid);
+      setCitizens(remaining);
+      setConfirmDeleteUid(null);
+      setDraftDirty(false);
+      if (remaining.length > 0) {
+        setSelectedUid(remaining[0].uid);
+        setDraft(accountToPatch(remaining[0]));
+      } else {
+        setSelectedUid(null);
+        setDraft(null);
+      }
+    } catch {
+      setCitizenSaveError('Could not delete citizen record.');
     }
   };
 
@@ -393,7 +560,8 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
         name: metadata.citizenName.trim(),
         cabinId: metadata.cabinId.trim(),
         role: metadata.citizenRole.trim() || 'Student & Citizen',
-        gradeLetter: rosterGrade,
+        yearGroup: rosterYearGroup,
+        gradeDisplay: formatGradeDisplay(rosterGradeBand, rosterGradeMod),
         creditScore: rosterCreditScore,
         notes: rosterNotes,
       });
@@ -635,7 +803,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   }
 
   // Gate 1b: Signed in with matching admin email, but email not yet verified
-  if (user.email === PRIMARY_ADMIN_EMAIL && !user.emailVerified) {
+  if ((user.email ?? '').toLowerCase() === PRIMARY_ADMIN_EMAIL && !user.emailVerified) {
     return (
       <div className="min-h-[calc(100vh-140px)] flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-md bg-white border border-stone-300 rounded-lg p-7 sm:p-9 shadow-sm space-y-5">
@@ -830,6 +998,19 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
 
             <button
               type="button"
+              onClick={() => void handleManualRefresh()}
+              disabled={refreshingList}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-300 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 shrink-0 ${refreshingList ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{refreshingList ? 'Refreshing...' : 'Refresh'}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void signOut(auth)}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-stone-900 hover:bg-stone-800 rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -839,6 +1020,17 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
           </div>
         </div>
       </div>
+
+      {adminLoadError && (
+        <div className="max-w-[1340px] mx-auto px-4 sm:px-6 pt-6">
+          <p
+            role="alert"
+            className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-3"
+          >
+            {adminLoadError}
+          </p>
+        </div>
+      )}
 
       {/* TAB 1: Citizen Accounts Manager (Grades, Credit Score, Stipends & Records) */}
       {activeTab === 'accounts' && (
@@ -872,26 +1064,26 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
             </div>
             <div className="p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                Avg Credit Score
+                Pending Validation / Requests
               </p>
               <p className="mt-1 font-mono text-2xl font-semibold text-[#7F1D1D] tabular-nums">
+                {accountStats.needsAction}
+              </p>
+            </div>
+            <div className="p-5">
+              <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                Avg Credit Score
+              </p>
+              <p className="mt-1 font-mono text-2xl font-semibold text-stone-900 tabular-nums">
                 {accountStats.avgCredit || '—'}
               </p>
             </div>
             <div className="p-5">
               <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                Grade A Scholars
+                Grades 7–9 Scholars
               </p>
               <p className="mt-1 font-mono text-2xl font-semibold text-stone-900 tabular-nums">
-                {accountStats.honors}
-              </p>
-            </div>
-            <div className="p-5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                Contracts Signed
-              </p>
-              <p className="mt-1 font-mono text-2xl font-semibold text-stone-900 tabular-nums">
-                {accountStats.signed} / {accountStats.total}
+                {accountStats.topScholars} / {accountStats.total}
               </p>
             </div>
           </div>
@@ -912,9 +1104,8 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
               <p className="text-sm text-stone-600 max-w-lg mx-auto leading-relaxed">
                 When classmates or passengers sign in via{' '}
                 <strong>My Account</strong>, their citizen profile appears here
-                automatically so you can assign their grades, credit score,
-                credits, and Cabin ID. You can also create manual Cabin Cards
-                anytime in the <strong>Cabin Cards &amp; Roster</strong> tab.
+                automatically so you can validate their Year Group, assign
+                Thomas Adams 9–1 grades, credit score, credits, and Cabin ID.
               </p>
               <div className="pt-2">
                 <button
@@ -940,32 +1131,39 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                       type="text"
                       value={citizenSearch}
                       onChange={(e) => setCitizenSearch(e.target.value)}
-                      placeholder="Search by name, email, or Cabin ID..."
+                      placeholder="Search name, email, form, or Cabin ID..."
                       className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
                     />
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1">
-                    {(['All', ...GRADE_LETTERS] as const).map((g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => setGradeFilter(g)}
-                        className={`px-2.5 py-1 text-xs font-mono font-semibold rounded transition-colors cursor-pointer ${
-                          gradeFilter === g
-                            ? 'bg-[#7F1D1D] text-white'
-                            : 'bg-white text-stone-700 border border-stone-300 hover:border-[#7F1D1D]/50'
-                        }`}
-                      >
-                        {g === 'All' ? 'All' : `Grade ${g}`}
-                      </button>
-                    ))}
+                    {(['All', 'Needs Action', ...YEAR_GROUPS] as const).map(
+                      (f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setCitizenFilter(f)}
+                          className={`px-2 py-1 text-[11px] font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                            citizenFilter === f
+                              ? 'bg-[#7F1D1D] text-white'
+                              : 'bg-white text-stone-700 border border-stone-300 hover:border-[#7F1D1D]/50'
+                          }`}
+                        >
+                          {f === 'Needs Action'
+                            ? `Needs Action (${accountStats.needsAction})`
+                            : f}
+                        </button>
+                      )
+                    )}
                   </div>
                 </div>
 
-                <ul className="divide-y divide-stone-200 max-h-[680px] overflow-y-auto">
+                <ul className="divide-y divide-stone-200 max-h-[720px] overflow-y-auto">
                   {filteredCitizens.map((c) => {
                     const isSelected = c.uid === selectedUid;
+                    const needsAttention =
+                      c.validationStatus === 'Pending Validation' ||
+                      c.changeRequestStatus === 'Pending Review';
                     return (
                       <li key={c.uid}>
                         <button
@@ -982,16 +1180,27 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                               {c.displayName}
                             </p>
                             <span className="font-mono text-xs font-semibold text-[#7F1D1D] tabular-nums shrink-0">
-                              Grade {c.gradeLetter} · {c.creditScore} CS
+                              Grade {c.gradeDisplay} · {c.creditScore} CS
                             </span>
                           </div>
-                          <p className="mt-0.5 text-xs text-stone-500 truncate">
-                            {c.email}
+                          <p className="mt-0.5 text-xs text-stone-600 truncate">
+                            {c.yearGroup} (Form {c.tutorGroup}) ·{' '}
+                            <span
+                              className={
+                                needsAttention
+                                  ? 'font-semibold text-[#7F1D1D]'
+                                  : ''
+                              }
+                            >
+                              {c.changeRequestStatus === 'Pending Review'
+                                ? 'Change Requested'
+                                : c.validationStatus}
+                            </span>
                           </p>
-                          <p className="mt-1.5 text-xs text-stone-600 tabular-nums">
-                            <span>Cabin: {c.cabinId}</span>
+                          <p className="mt-1 text-xs text-stone-500 tabular-nums truncate">
+                            <span>{c.email}</span>
                             <span aria-hidden="true"> · </span>
-                            <span>{c.boardingStatus}</span>
+                            <span>Cabin: {c.cabinId}</span>
                           </p>
                         </button>
                       </li>
@@ -1019,6 +1228,10 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                       <h2 className="mt-1 font-display text-3xl font-semibold text-stone-900">
                         {draft.displayName}
                       </h2>
+                      <p className="mt-0.5 text-xs text-stone-600">
+                        {draft.yearGroup} · {getKeyStageLabel(draft.yearGroup)} ·
+                        Form {draft.tutorGroup} · {draft.validationStatus}
+                      </p>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1050,19 +1263,123 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Section 1: Grades & Stipend */}
+                  {/* Admin Validation & Citizen Change Request Bar */}
+                  <div className="bg-[#FAF6F0] border border-stone-300/80 rounded-md p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold uppercase tracking-wider text-[#7F1D1D]">
+                          Enrollment Validation &amp; Change Control
+                        </p>
+                        <p className="text-xs text-stone-700 mt-0.5">
+                          Status: <strong>{draft.validationStatus}</strong> ·{' '}
+                          {draft.enrollmentLocked
+                            ? 'Locked (citizen must request changes)'
+                            : 'Unlocked (citizen can self-edit setup)'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={savingCitizen}
+                          onClick={() =>
+                            void handleQuickPatchSave(
+                              {
+                                validationStatus: 'Validated',
+                                enrollmentLocked: true,
+                              },
+                              `Validated ${draft.displayName} (${draft.yearGroup}).`
+                            )
+                          }
+                          className="px-3 py-1.5 text-xs font-semibold text-white bg-[#14532D] hover:bg-[#114224] rounded transition-colors cursor-pointer"
+                        >
+                          Validate Citizen
+                        </button>
+                        <button
+                          type="button"
+                          disabled={savingCitizen}
+                          onClick={() =>
+                            void handleQuickPatchSave(
+                              {
+                                enrollmentLocked: false,
+                                validationStatus: 'Needs Revision',
+                              },
+                              `Unlocked setup for ${draft.displayName} to update details.`
+                            )
+                          }
+                          className="px-3 py-1.5 text-xs font-semibold text-stone-800 bg-white hover:bg-stone-100 border border-stone-300 rounded transition-colors cursor-pointer"
+                        >
+                          Unlock Setup
+                        </button>
+                      </div>
+                    </div>
+
+                    {draft.changeRequestStatus === 'Pending Review' && (
+                      <div className="pt-3 border-t border-stone-300/70 space-y-2.5">
+                        <p className="text-xs text-stone-900">
+                          <strong>Pending Citizen Change Request:</strong> Wants{' '}
+                          <strong className="text-[#7F1D1D]">
+                            {draft.requestedYearGroup}
+                          </strong>{' '}
+                          — “{draft.requestedReason}”
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={savingCitizen}
+                            onClick={() => {
+                              const nextYr = YEAR_GROUPS.includes(
+                                draft.requestedYearGroup as YearGroup
+                              )
+                                ? (draft.requestedYearGroup as YearGroup)
+                                : draft.yearGroup;
+                              void handleQuickPatchSave(
+                                {
+                                  yearGroup: nextYr,
+                                  validationStatus: 'Validated',
+                                  changeRequestStatus: 'Approved',
+                                  enrollmentLocked: true,
+                                },
+                                `Approved change to ${nextYr} and validated ${draft.displayName}.`
+                              );
+                            }}
+                            className="px-3 py-1.5 text-xs font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] rounded transition-colors cursor-pointer"
+                          >
+                            Approve {draft.requestedYearGroup} &amp; Validate
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingCitizen}
+                            onClick={() =>
+                              void handleQuickPatchSave(
+                                {
+                                  changeRequestStatus: 'Declined',
+                                },
+                                `Declined change request for ${draft.displayName}.`
+                              )
+                            }
+                            className="px-3 py-1.5 text-xs font-medium text-stone-700 bg-white hover:bg-stone-100 border border-stone-300 rounded transition-colors cursor-pointer"
+                          >
+                            Decline Request
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Section 1: Year Group & Thomas Adams 9-1 Assessment */}
                   <div className="space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                        01. Academic Grades &amp; Monthly Stipend (Rule 5)
+                        01. Year Group &amp; Thomas Adams 9–1 Grades (Rule 5)
                       </p>
                       <button
                         type="button"
                         onClick={() =>
-                          setDraft({
+                          updateDraft({
                             ...draft,
                             stipendCredits: getRecommendedStipend(
-                              draft.gradeLetter,
+                              draft.gradeBand,
                               draft.employmentStatus
                             ),
                           })
@@ -1075,74 +1392,252 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                       <div>
-                        <p className="text-xs font-semibold text-stone-700 mb-1.5">
-                          Grade Letter
-                        </p>
-                        <div className="grid grid-cols-5 gap-1">
-                          {GRADE_LETTERS.map((g) => (
-                            <button
-                              key={g}
-                              type="button"
-                              onClick={() => {
-                                const suggestedPercent =
-                                  g === 'A'
-                                    ? 95
-                                    : g === 'B'
-                                    ? 85
-                                    : g === 'C'
-                                    ? 75
-                                    : g === 'D'
-                                    ? 65
-                                    : 50;
-                                setDraft({
-                                  ...draft,
-                                  gradeLetter: g,
-                                  gradePercent: suggestedPercent,
-                                  stipendCredits: getRecommendedStipend(
-                                    g,
-                                    draft.employmentStatus
-                                  ),
-                                });
-                              }}
-                              className={`py-2 text-xs font-mono font-semibold rounded border transition-colors cursor-pointer ${
-                                draft.gradeLetter === g
-                                  ? 'bg-[#7F1D1D] text-white border-[#7F1D1D]'
-                                  : 'bg-stone-50 text-stone-800 border-stone-300 hover:border-[#7F1D1D]/50'
-                              }`}
-                            >
-                              {g}
-                            </button>
+                        <label
+                          htmlFor="admin-year-group"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          English Year Group
+                        </label>
+                        <select
+                          id="admin-year-group"
+                          value={draft.yearGroup}
+                          onChange={(e) =>
+                            updateDraft({
+                              ...draft,
+                              yearGroup: e.target.value as YearGroup,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {YEAR_GROUPS.map((yg) => (
+                            <option key={yg} value={yg}>
+                              {yg} ({getKeyStageLabel(yg)})
+                            </option>
                           ))}
-                        </div>
+                        </select>
                       </div>
 
                       <div>
                         <label
-                          htmlFor="admin-grade-percent"
-                          className="block text-xs font-semibold text-stone-700 mb-1.5"
+                          htmlFor="admin-tutor-group"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
                         >
-                          Grade Score (%)
+                          Form / Tutor Group
                         </label>
                         <input
-                          id="admin-grade-percent"
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={draft.gradePercent}
+                          id="admin-tutor-group"
+                          type="text"
+                          maxLength={24}
+                          value={draft.tutorGroup}
                           onChange={(e) =>
-                            setDraft({
-                              ...draft,
-                              gradePercent: Number(e.target.value),
-                            })
+                            updateDraft({ ...draft, tutorGroup: e.target.value })
                           }
+                          placeholder="e.g., 9T"
                           className="w-full px-3 py-2 font-mono text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
                         />
                       </div>
 
                       <div>
                         <label
+                          htmlFor="admin-validation-status"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Validation Status
+                        </label>
+                        <select
+                          id="admin-validation-status"
+                          value={draft.validationStatus}
+                          onChange={(e) =>
+                            updateDraft({
+                              ...draft,
+                              validationStatus: e.target
+                                .value as ValidationStatus,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {VALIDATION_STATUSES.map((vs) => (
+                            <option key={vs} value={vs}>
+                              {vs}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* GCSE 9-1 Grade Band + Sub-grade +/- */}
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+                      <div className="md:col-span-7">
+                        <p className="text-xs font-semibold text-stone-700 mb-1.5">
+                          Working At Grade (9–1 Scale):{' '}
+                          <span className="font-mono text-[#7F1D1D]">
+                            {draft.gradeDisplay}
+                          </span>
+                        </p>
+                        <div className="grid grid-cols-5 gap-1">
+                          {GRADE_BANDS.map((band) => (
+                            <button
+                              key={band}
+                              type="button"
+                              onClick={() => {
+                                const currentMod = parseGradeDisplay(
+                                  draft.gradeDisplay
+                                ).modifier;
+                                const nextDisplay = formatGradeDisplay(
+                                  band,
+                                  band === 'U' ? '' : currentMod
+                                );
+                                updateDraft({
+                                  ...draft,
+                                  gradeBand: band,
+                                  gradeDisplay: nextDisplay,
+                                  stipendCredits: getRecommendedStipend(
+                                    band,
+                                    draft.employmentStatus
+                                  ),
+                                });
+                              }}
+                              className={`py-2 text-xs font-mono font-semibold rounded border transition-colors cursor-pointer ${
+                                draft.gradeBand === band
+                                  ? 'bg-[#7F1D1D] text-white border-[#7F1D1D]'
+                                  : 'bg-stone-50 text-stone-800 border-stone-300 hover:border-[#7F1D1D]/50'
+                              }`}
+                            >
+                              {band}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="mt-1 text-[11px] text-stone-500">
+                          {getGradeBandDescription(draft.gradeBand)}
+                        </p>
+                      </div>
+
+                      <div className="md:col-span-5 space-y-3">
+                        <div>
+                          <p className="text-xs font-semibold text-stone-700 mb-1.5">
+                            Sub-Grade Fine Tuning (+ / −)
+                          </p>
+                          <div className="grid grid-cols-3 gap-1">
+                            {(
+                              [
+                                { mod: '+', label: '+ High' },
+                                { mod: '', label: 'Exact' },
+                                { mod: '-', label: '− Low' },
+                              ] as const
+                            ).map(({ mod, label }) => {
+                              const currentMod = parseGradeDisplay(
+                                draft.gradeDisplay
+                              ).modifier;
+                              const disabled = draft.gradeBand === 'U';
+                              return (
+                                <button
+                                  key={label}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() =>
+                                    updateDraft({
+                                      ...draft,
+                                      gradeDisplay: formatGradeDisplay(
+                                        draft.gradeBand,
+                                        mod
+                                      ),
+                                    })
+                                  }
+                                  className={`py-2 text-xs font-mono font-semibold rounded border transition-colors cursor-pointer disabled:opacity-40 ${
+                                    !disabled && currentMod === mod
+                                      ? 'bg-stone-900 text-white border-stone-900'
+                                      : 'bg-stone-50 text-stone-800 border-stone-300 hover:border-stone-500'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="admin-target-grade"
+                            className="block text-xs font-semibold text-stone-700 mb-1"
+                          >
+                            Target Grade (e.g., 7, 8-, 6+)
+                          </label>
+                          <input
+                            id="admin-target-grade"
+                            type="text"
+                            maxLength={8}
+                            value={draft.targetGrade}
+                            onChange={(e) =>
+                              updateDraft({
+                                ...draft,
+                                targetGrade: e.target.value,
+                              })
+                            }
+                            className="w-full px-3 py-1.5 font-mono text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div>
+                        <label
+                          htmlFor="admin-flight-path"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Flight Path Progress
+                        </label>
+                        <select
+                          id="admin-flight-path"
+                          value={draft.flightPathStatus}
+                          onChange={(e) =>
+                            updateDraft({
+                              ...draft,
+                              flightPathStatus: e.target
+                                .value as FlightPathStatus,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {FLIGHT_PATH_STATUSES.map((fp) => (
+                            <option key={fp} value={fp}>
+                              {fp}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="admin-atl-rating"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Attitude to Learning (AtL)
+                        </label>
+                        <select
+                          id="admin-atl-rating"
+                          value={draft.atlRating}
+                          onChange={(e) =>
+                            updateDraft({
+                              ...draft,
+                              atlRating: e.target.value as AtlRating,
+                            })
+                          }
+                          className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {ATL_RATINGS.map((atl) => (
+                            <option key={atl} value={atl}>
+                              {atl}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
                           htmlFor="admin-employment-status"
-                          className="block text-xs font-semibold text-stone-700 mb-1.5"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
                         >
                           Employment Track
                         </label>
@@ -1151,11 +1646,11 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           value={draft.employmentStatus}
                           onChange={(e) => {
                             const status = e.target.value as EmploymentStatus;
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               employmentStatus: status,
                               stipendCredits: getRecommendedStipend(
-                                draft.gradeLetter,
+                                draft.gradeBand,
                                 status
                               ),
                             });
@@ -1190,7 +1685,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           max={850}
                           value={draft.creditScore}
                           onChange={(e) =>
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               creditScore: Number(e.target.value),
                             })
@@ -1204,7 +1699,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           max={850}
                           value={draft.creditScore}
                           onChange={(e) =>
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               creditScore: Number(e.target.value),
                             })
@@ -1228,7 +1723,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                             max={50000}
                             value={draft.stipendCredits}
                             onChange={(e) =>
-                              setDraft({
+                              updateDraft({
                                 ...draft,
                                 stipendCredits: Number(e.target.value),
                               })
@@ -1251,7 +1746,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                             max={1000000}
                             value={draft.creditBalance}
                             onChange={(e) =>
-                              setDraft({
+                              updateDraft({
                                 ...draft,
                                 creditBalance: Number(e.target.value),
                               })
@@ -1283,7 +1778,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           maxLength={80}
                           value={draft.displayName}
                           onChange={(e) =>
-                            setDraft({ ...draft, displayName: e.target.value })
+                            updateDraft({ ...draft, displayName: e.target.value })
                           }
                           className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
                         />
@@ -1302,7 +1797,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           maxLength={48}
                           value={draft.cabinId}
                           onChange={(e) =>
-                            setDraft({ ...draft, cabinId: e.target.value })
+                            updateDraft({ ...draft, cabinId: e.target.value })
                           }
                           placeholder="e.g., Cabin B-14"
                           className="w-full px-3 py-2 font-mono text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
@@ -1322,7 +1817,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           maxLength={48}
                           value={draft.deck}
                           onChange={(e) =>
-                            setDraft({ ...draft, deck: e.target.value })
+                            updateDraft({ ...draft, deck: e.target.value })
                           }
                           placeholder="e.g., Deck 03 Habitat Ring"
                           className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
@@ -1342,7 +1837,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           maxLength={60}
                           value={draft.role}
                           onChange={(e) =>
-                            setDraft({ ...draft, role: e.target.value })
+                            updateDraft({ ...draft, role: e.target.value })
                           }
                           className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
                         />
@@ -1361,7 +1856,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           maxLength={80}
                           value={draft.shipDuty}
                           onChange={(e) =>
-                            setDraft({ ...draft, shipDuty: e.target.value })
+                            updateDraft({ ...draft, shipDuty: e.target.value })
                           }
                           placeholder="e.g., Biodome Botany"
                           className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
@@ -1379,7 +1874,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           id="admin-boarding-status"
                           value={draft.boardingStatus}
                           onChange={(e) =>
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               boardingStatus: e.target.value as BoardingStatus,
                             })
@@ -1410,7 +1905,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           max={100}
                           value={draft.attendancePct}
                           onChange={(e) =>
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               attendancePct: Number(e.target.value),
                             })
@@ -1433,7 +1928,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           max={10000}
                           value={draft.meritPoints}
                           onChange={(e) =>
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               meritPoints: Number(e.target.value),
                             })
@@ -1456,7 +1951,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                           max={100}
                           value={draft.infractionsCount}
                           onChange={(e) =>
-                            setDraft({
+                            updateDraft({
                               ...draft,
                               infractionsCount: Number(e.target.value),
                             })
@@ -1471,7 +1966,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                         type="checkbox"
                         checked={draft.contractSigned}
                         onChange={(e) =>
-                          setDraft({
+                          updateDraft({
                             ...draft,
                             contractSigned: e.target.checked,
                           })
@@ -1496,13 +1991,22 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                         maxLength={500}
                         value={draft.advisorNotes}
                         onChange={(e) =>
-                          setDraft({ ...draft, advisorNotes: e.target.value })
+                          updateDraft({ ...draft, advisorNotes: e.target.value })
                         }
                         placeholder="Add academic feedback, commendations, or boarding reminders..."
                         className="w-full px-3 py-2 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
                       />
                     </div>
                   </div>
+
+                  {citizenSaveError && (
+                    <p
+                      role="alert"
+                      className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-md px-3.5 py-2.5"
+                    >
+                      {citizenSaveError}
+                    </p>
+                  )}
 
                   {citizenSavedBanner && (
                     <p className="text-xs font-semibold text-[#14532D] bg-[#F0FDF4] border border-[#14532D]/25 rounded-md px-3.5 py-2.5">
@@ -1689,28 +2193,66 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label
+                        htmlFor="roster-year-select"
+                        className="block text-[11px] font-semibold uppercase tracking-wider text-stone-600 mb-1.5"
+                      >
+                        Year Group
+                      </label>
+                      <select
+                        id="roster-year-select"
+                        value={rosterYearGroup}
+                        onChange={(e) =>
+                          setRosterYearGroup(e.target.value as YearGroup)
+                        }
+                        className="w-full px-3 py-2 text-sm bg-[#FAF9F6] border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                      >
+                        {YEAR_GROUPS.map((yg) => (
+                          <option key={yg} value={yg}>
+                            {yg}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     <div>
                       <label
                         htmlFor="roster-grade-select"
                         className="block text-[11px] font-semibold uppercase tracking-wider text-stone-600 mb-1.5"
                       >
-                        Initial Grade Letter
+                        GCSE Grade (9–1)
                       </label>
-                      <select
-                        id="roster-grade-select"
-                        value={rosterGrade}
-                        onChange={(e) =>
-                          setRosterGrade(e.target.value as GradeLetter)
-                        }
-                        className="w-full px-3 py-2 font-mono text-sm bg-[#FAF9F6] border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
-                      >
-                        {GRADE_LETTERS.map((g) => (
-                          <option key={g} value={g}>
-                            Grade {g}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="flex gap-1.5">
+                        <select
+                          id="roster-grade-select"
+                          value={rosterGradeBand}
+                          onChange={(e) =>
+                            setRosterGradeBand(e.target.value as GradeBand)
+                          }
+                          className="flex-1 px-2.5 py-2 font-mono text-sm bg-[#FAF9F6] border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {GRADE_BANDS.map((band) => (
+                            <option key={band} value={band}>
+                              Grade {band}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Sub-grade modifier"
+                          value={rosterGradeMod}
+                          disabled={rosterGradeBand === 'U'}
+                          onChange={(e) =>
+                            setRosterGradeMod(e.target.value as GradeModifier)
+                          }
+                          className="w-16 px-2 py-2 font-mono text-sm bg-[#FAF9F6] border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          <option value="+">+</option>
+                          <option value="">•</option>
+                          <option value="-">−</option>
+                        </select>
+                      </div>
                     </div>
 
                     <div>
@@ -1859,10 +2401,13 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                             {person.cabinId}
                           </span>
                           <span aria-hidden="true">·</span>
+                          <span>{person.yearGroup}</span>
+                          <span aria-hidden="true">·</span>
                           <span>{person.role}</span>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono">
-                            Grade {person.gradeLetter} · {person.creditScore} CS
+                            Grade {person.gradeDisplay} · {person.creditScore}{' '}
+                            CS
                           </span>
                         </p>
                         {person.notes && (

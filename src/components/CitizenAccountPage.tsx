@@ -19,15 +19,24 @@ import {
   MailCheck,
   RefreshCw,
   Save,
+  Send,
   ShieldCheck,
 } from 'lucide-react';
 import { auth, googleProvider } from '../firebase';
 import { formatFirebaseAuthError } from '../utils/authHelpers';
 import {
   CitizenAccount,
+  EmploymentStatus,
   ensureCitizenAccount,
   getCreditTier,
-  updateOwnCitizenProfile,
+  getGradeBandDescription,
+  getKeyStageLabel,
+  PRIMARY_ADMIN_EMAIL,
+  requestYearOrDetailChange,
+  submitInitialCitizenSetup,
+  updateCitizenSafePreferences,
+  YEAR_GROUPS,
+  YearGroup,
 } from '../utils/citizenRecords';
 import { DEFAULT_METADATA } from '../data/contractData';
 import { generateBoardingCardPng } from '../utils/exportCardPng';
@@ -67,15 +76,43 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
   const [account, setAccount] = useState<CitizenAccount | null>(null);
   const [loadingAccount, setLoadingAccount] = useState(false);
 
-  const [displayName, setDisplayName] = useState('');
+  // Initial unlocked setup states
+  const [setupName, setSetupName] = useState('');
+  const [setupYear, setSetupYear] = useState<YearGroup>('Year 7');
+  const [setupTutor, setSetupTutor] = useState('');
+  const [setupTrack, setSetupTrack] = useState<EmploymentStatus>('student');
+  const [setupDuty, setSetupDuty] = useState('General Academy');
+  const [setupDeck, setSetupDeck] = useState('');
+  const [setupBio, setSetupBio] = useState('');
+  const [submittingSetup, setSubmittingSetup] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
+
+  // Locked change request state
+  const [reqYear, setReqYear] = useState<YearGroup>('Year 8');
+  const [reqReason, setReqReason] = useState('');
+  const [submittingChangeReq, setSubmittingChangeReq] = useState(false);
+  const [changeReqError, setChangeReqError] = useState<string | null>(null);
+  const [changeReqSuccess, setChangeReqSuccess] = useState(false);
+
+  // Safe profile preferences (deck & bio)
   const [favoriteDeck, setFavoriteDeck] = useState('');
   const [bio, setBio] = useState('');
-  const [savingProfile, setSavingProfile] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [prefsSuccess, setPrefsSuccess] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+
   const [downloadingCard, setDownloadingCard] = useState(false);
 
   const isVerified = Boolean(user?.emailVerified);
+
+  useEffect(() => {
+    if (!authReady || !user || isVerified) return;
+    const handleFocus = () => {
+      void onRefreshAuth();
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => window.removeEventListener('focus', handleFocus);
+  }, [authReady, user, isVerified, onRefreshAuth]);
 
   useEffect(() => {
     if (!authReady || !user || !isVerified) {
@@ -89,7 +126,14 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
       .then((data) => {
         if (!active) return;
         setAccount(data);
-        setDisplayName(data.displayName);
+        setSetupName(data.displayName);
+        setSetupYear(data.yearGroup);
+        setSetupTutor(data.tutorGroup === 'Unassigned' ? '' : data.tutorGroup);
+        setSetupTrack(data.employmentStatus);
+        setSetupDuty(data.shipDuty);
+        setSetupDeck(data.favoriteDeck);
+        setSetupBio(data.bio);
+        setReqYear(data.yearGroup);
         setFavoriteDeck(data.favoriteDeck);
         setBio(data.bio);
         setLoadingAccount(false);
@@ -213,30 +257,113 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
     setAuthNotice(null);
   };
 
-  const handleSaveProfile = async (e: React.FormEvent) => {
+  const handleSubmitInitialSetup = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user || !account) return;
-    setSavingProfile(true);
-    setSaveError(null);
-    setSaveSuccess(false);
+    setSetupError(null);
+    const cleanName = setupName.trim();
+    const cleanTutor = setupTutor.trim();
+    if (!cleanName) {
+      setSetupError('Please enter your full name before locking your setup.');
+      return;
+    }
+    if (!cleanTutor) {
+      setSetupError('Please enter your Tutor / Form Group (e.g., 9T or 10A).');
+      return;
+    }
+    setSubmittingSetup(true);
     try {
-      await updateOwnCitizenProfile(user.uid, {
-        displayName,
+      await submitInitialCitizenSetup(user.uid, {
+        displayName: cleanName,
+        yearGroup: setupYear,
+        tutorGroup: cleanTutor,
+        employmentStatus: setupTrack,
+        shipDuty: setupDuty.trim() || 'General Academy',
+        favoriteDeck: setupDeck.trim(),
+        bio: setupBio.trim(),
+      });
+      setAccount({
+        ...account,
+        displayName: cleanName,
+        yearGroup: setupYear,
+        tutorGroup: cleanTutor,
+        employmentStatus: setupTrack,
+        shipDuty: setupDuty.trim() || 'General Academy',
+        favoriteDeck: setupDeck.trim(),
+        bio: setupBio.trim(),
+        enrollmentLocked: true,
+        validationStatus: 'Pending Validation',
+      });
+      setFavoriteDeck(setupDeck.trim());
+      setBio(setupBio.trim());
+      setReqYear(setupYear);
+    } catch {
+      setSetupError(
+        'Could not lock your enrollment details. Please try again.'
+      );
+    } finally {
+      setSubmittingSetup(false);
+    }
+  };
+
+  const handleRequestChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !account) return;
+    setChangeReqError(null);
+    setChangeReqSuccess(false);
+
+    const reason = reqReason.trim();
+    if (reason.length < 5) {
+      setChangeReqError(
+        'Please write at least 5 characters explaining what you want changed (year group, form, or track).'
+      );
+      return;
+    }
+
+    setSubmittingChangeReq(true);
+    try {
+      await requestYearOrDetailChange(user.uid, {
+        requestedYearGroup: reqYear,
+        requestedReason: reason,
+      });
+      setAccount({
+        ...account,
+        changeRequestStatus: 'Pending Review',
+        requestedYearGroup: reqYear,
+        requestedReason: reason,
+      });
+      setReqReason('');
+      setChangeReqSuccess(true);
+      setTimeout(() => setChangeReqSuccess(false), 4000);
+    } catch {
+      setChangeReqError('Could not send your change request. Please try again.');
+    } finally {
+      setSubmittingChangeReq(false);
+    }
+  };
+
+  const handleSavePreferences = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user || !account) return;
+    setSavingPrefs(true);
+    setPrefsError(null);
+    setPrefsSuccess(false);
+    try {
+      await updateCitizenSafePreferences(user.uid, {
         bio,
         favoriteDeck,
       });
       setAccount({
         ...account,
-        displayName: displayName.trim() || account.displayName,
         bio: bio.trim(),
         favoriteDeck: favoriteDeck.trim(),
       });
-      setSaveSuccess(true);
-      setTimeout(() => setSaveSuccess(false), 3000);
+      setPrefsSuccess(true);
+      setTimeout(() => setPrefsSuccess(false), 3000);
     } catch {
-      setSaveError('Could not save profile changes. Please try again.');
+      setPrefsError('Could not save preferences. Please try again.');
     } finally {
-      setSavingProfile(false);
+      setSavingPrefs(false);
     }
   };
 
@@ -248,7 +375,7 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
         ...DEFAULT_METADATA,
         citizenName: account.displayName,
         cabinId: account.cabinId,
-        citizenRole: account.role,
+        citizenRole: `${account.yearGroup} · ${account.role}`,
       });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -310,7 +437,6 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
             </div>
           </div>
 
-          {/* Mode Toggle: Sign In vs Sign Up */}
           <div className="grid grid-cols-2 gap-1 p-1 bg-stone-100 rounded-md border border-stone-200">
             <button
               type="button"
@@ -476,7 +602,7 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
     );
   }
 
-  // Email Verification Gate for newly registered Email/Password accounts
+  // Email Verification Gate
   if (!isVerified) {
     return (
       <div className="min-h-[calc(100vh-140px)] flex items-center justify-center px-4 py-12">
@@ -498,8 +624,9 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
 
           <p className="text-sm text-stone-700 leading-relaxed">
             We sent a verification link to <strong>{user.email}</strong>. Click
-            that link in your inbox to activate your Proanship account, then
-            click refresh below.
+            that link in your inbox (check Spam/Junk too) to activate your
+            Proanship account, then click refresh below. Your account becomes
+            visible in Private Access as soon as it is verified.
           </p>
 
           {authError && (
@@ -599,6 +726,14 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                 </span>
                 <span aria-hidden="true"> · </span>
                 <span>{user.email}</span>
+                {account && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className="font-semibold text-stone-800">
+                      {account.validationStatus}
+                    </span>
+                  </>
+                )}
                 {isAdmin && (
                   <>
                     <span aria-hidden="true"> · </span>
@@ -611,10 +746,14 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
               <h1 className="mt-1 font-display text-3xl sm:text-4xl font-semibold text-stone-900">
                 {account?.displayName || user.displayName || 'Proanship Citizen'}
               </h1>
-              <p className="mt-0.5 text-sm text-stone-600">
+              <p className="mt-0.5 text-sm text-stone-600 tabular-nums">
+                <span>
+                  {account ? `${account.yearGroup} (Form ${account.tutorGroup})` : 'Proanship Academy'}
+                </span>
+                <span aria-hidden="true"> · </span>
                 <span>{account?.role || 'Student & Citizen'}</span>
                 <span aria-hidden="true"> · </span>
-                <span className="font-mono text-[#7F1D1D] font-medium tabular-nums">
+                <span className="font-mono text-[#7F1D1D] font-medium">
                   Cabin: {account?.cabinId || 'Unassigned'}
                 </span>
               </p>
@@ -649,19 +788,30 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
           </div>
         ) : account ? (
           <>
-            {/* 4-Column Standing Metrics Strip */}
+            {/* 4-Column Standing Metrics Strip (Thomas Adams English Assessment + Ship Standing) */}
             <div className="bg-white border border-stone-300/90 rounded-lg grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-stone-200">
               <div className="p-6">
                 <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  Academic Grade
+                  Thomas Adams 9–1 Grade
                 </p>
                 <p className="mt-1.5 font-mono text-3xl font-semibold text-[#7F1D1D] tabular-nums">
-                  {account.gradeLetter} · {account.gradePercent}%
+                  Grade {account.gradeDisplay}
                 </p>
                 <p className="mt-1 text-xs text-stone-600">
-                  {account.employmentStatus === 'employed'
-                    ? 'Employed Worker Track'
-                    : 'Rule 5 Grade-Scaled Standing'}
+                  {getGradeBandDescription(account.gradeBand)} · Target:{' '}
+                  <strong className="font-mono">{account.targetGrade}</strong>
+                </p>
+              </div>
+
+              <div className="p-6">
+                <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                  Flight Path &amp; AtL
+                </p>
+                <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-stone-900">
+                  {account.flightPathStatus}
+                </p>
+                <p className="mt-1 text-xs text-stone-600">
+                  Attitude to Learning: <strong>{account.atlRating}</strong>
                 </p>
               </div>
 
@@ -675,41 +825,29 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                     / 850
                   </span>
                 </p>
-                <p className="mt-1 text-xs text-stone-600">
-                  Tier: <strong>{creditTier.label}</strong>
+                <p className="mt-1 text-xs text-stone-600 tabular-nums">
+                  {creditTier.label} ·{' '}
+                  {account.creditBalance.toLocaleString()} Credits
                 </p>
               </div>
 
               <div className="p-6">
                 <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  Credits &amp; Stipend
+                  Year Group &amp; Attendance
                 </p>
-                <p className="mt-1.5 font-mono text-3xl font-semibold text-stone-900 tabular-nums">
-                  {account.creditBalance.toLocaleString()}
-                </p>
-                <p className="mt-1 text-xs text-stone-600 tabular-nums">
-                  Monthly Stipend: {account.stipendCredits.toLocaleString()}{' '}
-                  Credits/mo
-                </p>
-              </div>
-
-              <div className="p-6">
-                <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                  Attendance &amp; Merit
-                </p>
-                <p className="mt-1.5 font-mono text-3xl font-semibold text-stone-900 tabular-nums">
-                  {account.attendancePct}%
+                <p className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold text-stone-900">
+                  {account.yearGroup}
                 </p>
                 <p className="mt-1 text-xs text-stone-600 tabular-nums">
-                  {account.meritPoints} Merit Pts · {account.infractionsCount}{' '}
-                  Infractions
+                  {getKeyStageLabel(account.yearGroup)} · {account.attendancePct}%
+                  Attendance
                 </p>
               </div>
             </div>
 
             {/* Detail Columns */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-              {/* Left: Official Ship Assignment & Notes */}
+              {/* Left: Official Ship Record */}
               <div className="lg:col-span-6 bg-white border border-stone-300/90 rounded-lg p-6 sm:p-8 space-y-6">
                 <div className="flex items-start justify-between gap-4 border-b border-stone-200 pb-4">
                   <div>
@@ -717,7 +855,7 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                       Official Ship Record
                     </p>
                     <h2 className="mt-1 font-display text-2xl font-semibold text-stone-900">
-                      Assignments, Standing &amp; Notes
+                      Year Group, Standing &amp; Notes
                     </h2>
                   </div>
                   <button
@@ -736,10 +874,42 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                 <dl className="divide-y divide-stone-200">
                   <div className="py-3 grid grid-cols-3 gap-3">
                     <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Year &amp; Form
+                    </dt>
+                    <dd className="col-span-2 text-sm text-stone-900">
+                      <strong>{account.yearGroup}</strong> ·{' '}
+                      {getKeyStageLabel(account.yearGroup)} · Form:{' '}
+                      <span className="font-mono">{account.tutorGroup}</span>
+                    </dd>
+                  </div>
+                  <div className="py-3 grid grid-cols-3 gap-3">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Admin Validation
+                    </dt>
+                    <dd className="col-span-2 text-sm font-medium text-stone-900">
+                      {account.validationStatus}
+                      {account.enrollmentLocked
+                        ? ' · Enrollment Locked'
+                        : ' · Unlocked (Complete setup on right)'}
+                    </dd>
+                  </div>
+                  <div className="py-3 grid grid-cols-3 gap-3">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
                       Cabin &amp; Deck
                     </dt>
                     <dd className="col-span-2 text-sm text-stone-900 font-mono">
                       {account.cabinId} · {account.deck}
+                    </dd>
+                  </div>
+                  <div className="py-3 grid grid-cols-3 gap-3">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Track &amp; Stipend
+                    </dt>
+                    <dd className="col-span-2 text-sm text-stone-800 tabular-nums">
+                      {account.employmentStatus === 'employed'
+                        ? 'Employed Worker Track'
+                        : 'Rule 5 Student Stipend Track'}{' '}
+                      · {account.stipendCredits.toLocaleString()} Credits/mo
                     </dd>
                   </div>
                   <div className="py-3 grid grid-cols-3 gap-3">
@@ -755,19 +925,12 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                   </div>
                   <div className="py-3 grid grid-cols-3 gap-3">
                     <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-                      Ship Duty / Club
+                      Merit &amp; Conduct
                     </dt>
-                    <dd className="col-span-2 text-sm text-stone-800">
+                    <dd className="col-span-2 text-sm text-stone-700 tabular-nums">
+                      {account.meritPoints} Merit Points ·{' '}
+                      {account.infractionsCount} Rule Infractions · Duty:{' '}
                       {account.shipDuty || 'General Academy'}
-                    </dd>
-                  </div>
-                  <div className="py-3 grid grid-cols-3 gap-3">
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
-                      Credit Rating
-                    </dt>
-                    <dd className="col-span-2 text-sm text-stone-700">
-                      <strong>{creditTier.label}:</strong>{' '}
-                      {creditTier.description}
                     </dd>
                   </div>
                 </dl>
@@ -779,118 +942,411 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                   <p className="mt-1.5 text-sm leading-relaxed text-stone-800">
                     {account.advisorNotes.trim()
                       ? account.advisorNotes
-                      : 'No advisor notes added yet. Grades, credit score, cabin assignment, and notes can be updated by the Ship Administrator in Private Access.'}
+                      : 'No advisor notes added yet. Grades, target flight path, credit score, and validation status are managed by the Ship Administrator in Private Access.'}
                   </p>
                 </div>
               </div>
 
-              {/* Right: Citizen Self-Service Profile Preferences */}
-              <form
-                onSubmit={handleSaveProfile}
-                className="lg:col-span-6 bg-white border border-stone-300/90 rounded-lg p-6 sm:p-8 space-y-5"
-              >
-                <div className="border-b border-stone-200 pb-4">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                    Personal Profile Settings
-                  </p>
-                  <h2 className="mt-1 font-display text-2xl font-semibold text-stone-900">
-                    Customize Your Citizen Card Details
-                  </h2>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="citizen-display-name"
-                    className="block text-xs font-semibold text-stone-700 mb-1"
+              {/* Right Column: Either One-Time Setup OR Locked Change Request + Preferences */}
+              <div className="lg:col-span-6 space-y-6">
+                {!account.enrollmentLocked ? (
+                  <form
+                    onSubmit={handleSubmitInitialSetup}
+                    className="bg-white border-2 border-[#7F1D1D] rounded-lg p-6 sm:p-8 space-y-5"
                   >
-                    Display Name
-                  </label>
-                  <input
-                    id="citizen-display-name"
-                    type="text"
-                    maxLength={80}
-                    value={displayName}
-                    onChange={(e) => setDisplayName(e.target.value)}
-                    className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
-                  />
-                </div>
+                    <div className="border-b border-stone-200 pb-4">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-[#7F1D1D]">
+                        First-Time Citizen Registration · Unlocked
+                      </p>
+                      <h2 className="mt-1 font-display text-2xl font-semibold text-stone-900">
+                        Choose Your Year Group &amp; Academy Details
+                      </h2>
+                      <p className="mt-1.5 text-xs text-stone-600 leading-relaxed">
+                        Select your English school Year Group, Form/Tutor group,
+                        and ship details below.{' '}
+                        <strong className="text-stone-900">
+                          Once you submit, these details lock and are sent to{' '}
+                          {PRIMARY_ADMIN_EMAIL} for validation.
+                        </strong>
+                      </p>
+                    </div>
 
-                <div>
-                  <label
-                    htmlFor="citizen-favorite-deck"
-                    className="block text-xs font-semibold text-stone-700 mb-1"
-                  >
-                    Favorite Deck or Evening Activity
-                  </label>
-                  <input
-                    id="citizen-favorite-deck"
-                    type="text"
-                    maxLength={48}
-                    value={favoriteDeck}
-                    onChange={(e) => setFavoriteDeck(e.target.value)}
-                    placeholder="e.g., Deck 02 Oxygen Forests · Stargazing"
-                    className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
-                  />
-                </div>
+                    <div>
+                      <label
+                        htmlFor="setup-display-name"
+                        className="block text-xs font-semibold text-stone-700 mb-1"
+                      >
+                        Full Name
+                      </label>
+                      <input
+                        id="setup-display-name"
+                        type="text"
+                        maxLength={80}
+                        value={setupName}
+                        onChange={(e) => setSetupName(e.target.value)}
+                        className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                      />
+                    </div>
 
-                <div>
-                  <label
-                    htmlFor="citizen-bio"
-                    className="block text-xs font-semibold text-stone-700 mb-1"
-                  >
-                    Personal Bio &amp; 150-Year Mission Goal
-                  </label>
-                  <textarea
-                    id="citizen-bio"
-                    rows={3}
-                    maxLength={240}
-                    value={bio}
-                    onChange={(e) => setBio(e.target.value)}
-                    placeholder="Share your study interests or what you hope to build aboard Proanship..."
-                    className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
-                  />
-                </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="setup-year-group"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          School Year Group
+                        </label>
+                        <select
+                          id="setup-year-group"
+                          value={setupYear}
+                          onChange={(e) =>
+                            setSetupYear(e.target.value as YearGroup)
+                          }
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {YEAR_GROUPS.map((yg) => (
+                            <option key={yg} value={yg}>
+                              {yg} ({getKeyStageLabel(yg)})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                <p className="text-xs text-stone-500 flex items-center gap-2">
-                  <ShieldCheck
-                    className="w-4 h-4 text-[#7F1D1D] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    Official grades, credit score, cabin ID, and credits are
-                    protected and set only by the Ship Administrator.
-                  </span>
-                </p>
+                      <div>
+                        <label
+                          htmlFor="setup-tutor-group"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Form / Tutor Group
+                        </label>
+                        <input
+                          id="setup-tutor-group"
+                          type="text"
+                          maxLength={24}
+                          value={setupTutor}
+                          onChange={(e) => setSetupTutor(e.target.value)}
+                          placeholder="e.g., 9T, 10A, 8M"
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                        />
+                      </div>
+                    </div>
 
-                {saveError && (
-                  <p
-                    role="alert"
-                    className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
-                  >
-                    {saveError}
-                  </p>
-                )}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label
+                          htmlFor="setup-track"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Ship Track
+                        </label>
+                        <select
+                          id="setup-track"
+                          value={setupTrack}
+                          onChange={(e) =>
+                            setSetupTrack(e.target.value as EmploymentStatus)
+                          }
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          <option value="student">
+                            Student (Grade-Scaled Stipend)
+                          </option>
+                          <option value="employed">
+                            Employed Worker Track
+                          </option>
+                        </select>
+                      </div>
 
-                <button
-                  type="submit"
-                  disabled={savingProfile}
-                  className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
-                >
-                  {saveSuccess ? (
-                    <>
-                      <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
-                      <span>Profile Saved</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <div>
+                        <label
+                          htmlFor="setup-duty"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Ship Duty / Subject Focus
+                        </label>
+                        <input
+                          id="setup-duty"
+                          type="text"
+                          maxLength={80}
+                          value={setupDuty}
+                          onChange={(e) => setSetupDuty(e.target.value)}
+                          placeholder="e.g., Biodome Science / Engineering"
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="setup-deck"
+                        className="block text-xs font-semibold text-stone-700 mb-1"
+                      >
+                        Favorite Deck or Evening Club (Optional)
+                      </label>
+                      <input
+                        id="setup-deck"
+                        type="text"
+                        maxLength={48}
+                        value={setupDeck}
+                        onChange={(e) => setSetupDeck(e.target.value)}
+                        placeholder="e.g., Deck 02 Oxygen Forests · Robotics"
+                        className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                      />
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="setup-bio"
+                        className="block text-xs font-semibold text-stone-700 mb-1"
+                      >
+                        Personal Bio &amp; 150-Year Goal (Optional)
+                      </label>
+                      <textarea
+                        id="setup-bio"
+                        rows={3}
+                        maxLength={240}
+                        value={setupBio}
+                        onChange={(e) => setSetupBio(e.target.value)}
+                        placeholder="Share what you hope to study and contribute aboard Proanship..."
+                        className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                      />
+                    </div>
+
+                    {setupError && (
+                      <p
+                        role="alert"
+                        className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
+                      >
+                        {setupError}
+                      </p>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={submittingSetup}
+                      className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
+                    >
+                      <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
                       <span>
-                        {savingProfile ? 'Saving...' : 'Save Profile Changes'}
+                        {submittingSetup
+                          ? 'Locking & Submitting...'
+                          : 'Lock Details & Submit for Admin Validation'}
                       </span>
-                    </>
-                  )}
-                </button>
-              </form>
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    {/* Locked Status & Change Request Card */}
+                    <form
+                      onSubmit={handleRequestChange}
+                      className="bg-white border border-stone-300/90 rounded-lg p-6 sm:p-8 space-y-5"
+                    >
+                      <div className="border-b border-stone-200 pb-4">
+                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#7F1D1D]">
+                          <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>
+                            Enrollment Locked · {account.validationStatus}
+                          </span>
+                        </div>
+                        <h2 className="mt-1 font-display text-2xl font-semibold text-stone-900">
+                          Request Year Group or Track Change
+                        </h2>
+                        <p className="mt-1 text-xs text-stone-600 leading-relaxed">
+                          Your Year Group ({account.yearGroup}) and Form (
+                          {account.tutorGroup}) are locked. To change them or
+                          update your track, send a request to the Ship
+                          Administrator ({PRIMARY_ADMIN_EMAIL}) to review and
+                          validate.
+                        </p>
+                      </div>
+
+                      {account.changeRequestStatus !== 'None' && (
+                        <div className="bg-[#FAF6F0] border border-stone-300/80 rounded-md p-4 space-y-1">
+                          <p className="text-xs font-semibold uppercase tracking-wider text-stone-600">
+                            Latest Change Request ·{' '}
+                            <span className="text-[#7F1D1D]">
+                              {account.changeRequestStatus}
+                            </span>
+                          </p>
+                          <p className="text-sm text-stone-900">
+                            Requested Year:{' '}
+                            <strong>{account.requestedYearGroup}</strong>
+                          </p>
+                          {account.requestedReason && (
+                            <p className="text-xs text-stone-600">
+                              Reason: “{account.requestedReason}”
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div>
+                        <label
+                          htmlFor="request-year-group"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Requested Year Group
+                        </label>
+                        <select
+                          id="request-year-group"
+                          value={reqYear}
+                          onChange={(e) =>
+                            setReqYear(e.target.value as YearGroup)
+                          }
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
+                        >
+                          {YEAR_GROUPS.map((yg) => (
+                            <option key={yg} value={yg}>
+                              {yg} ({getKeyStageLabel(yg)})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="request-change-reason"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Reason &amp; Details for Admin Review (Form, Track, or
+                          Year)
+                        </label>
+                        <textarea
+                          id="request-change-reason"
+                          rows={2}
+                          maxLength={300}
+                          value={reqReason}
+                          onChange={(e) => setReqReason(e.target.value)}
+                          placeholder="Explain which year group, form tutor, or track needs updating..."
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                        />
+                      </div>
+
+                      {changeReqError && (
+                        <p
+                          role="alert"
+                          className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
+                        >
+                          {changeReqError}
+                        </p>
+                      )}
+
+                      {changeReqSuccess && (
+                        <p className="text-xs font-medium text-[#14532D] bg-[#F0FDF4] border border-[#14532D]/25 rounded-md px-3 py-2">
+                          Change request sent to {PRIMARY_ADMIN_EMAIL} for
+                          validation.
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={submittingChangeReq}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] disabled:opacity-60 rounded-md transition-colors cursor-pointer"
+                      >
+                        <Send className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {submittingChangeReq
+                            ? 'Sending Request...'
+                            : 'Request Admin Validation & Change'}
+                        </span>
+                      </button>
+                    </form>
+
+                    {/* Always-Editable Safe Preferences */}
+                    <form
+                      onSubmit={handleSavePreferences}
+                      className="bg-white border border-stone-300/90 rounded-lg p-6 sm:p-8 space-y-4"
+                    >
+                      <div className="border-b border-stone-200 pb-3">
+                        <p className="text-xs font-semibold uppercase tracking-wider text-stone-500">
+                          Personal Card Preferences
+                        </p>
+                        <h3 className="mt-0.5 font-display text-xl font-semibold text-stone-900">
+                          Deck &amp; Bio Note
+                        </h3>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="citizen-favorite-deck"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Favorite Deck or Evening Activity
+                        </label>
+                        <input
+                          id="citizen-favorite-deck"
+                          type="text"
+                          maxLength={48}
+                          value={favoriteDeck}
+                          onChange={(e) => setFavoriteDeck(e.target.value)}
+                          placeholder="e.g., Deck 02 Oxygen Forests · Stargazing"
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="citizen-bio"
+                          className="block text-xs font-semibold text-stone-700 mb-1"
+                        >
+                          Personal Bio &amp; 150-Year Mission Goal
+                        </label>
+                        <textarea
+                          id="citizen-bio"
+                          rows={2}
+                          maxLength={240}
+                          value={bio}
+                          onChange={(e) => setBio(e.target.value)}
+                          placeholder="Share your study interests or what you hope to build aboard Proanship..."
+                          className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
+                        />
+                      </div>
+
+                      <p className="text-xs text-stone-500 flex items-center gap-2">
+                        <ShieldCheck
+                          className="w-4 h-4 text-[#7F1D1D] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          Thomas Adams 9–1 grades, Year Group, validation
+                          status, and credit scores are locked to Admin
+                          approval.
+                        </span>
+                      </p>
+
+                      {prefsError && (
+                        <p
+                          role="alert"
+                          className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3 py-2"
+                        >
+                          {prefsError}
+                        </p>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={savingPrefs}
+                        className="inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-semibold text-stone-900 bg-stone-100 hover:bg-stone-200 border border-stone-300 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {prefsSuccess ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>Preferences Saved</span>
+                          </>
+                        ) : (
+                          <>
+                            <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>
+                              {savingPrefs
+                                ? 'Saving...'
+                                : 'Save Deck & Bio Note'}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  </>
+                )}
+              </div>
             </div>
           </>
         ) : (

@@ -31,7 +31,9 @@ service cloud.firestore {
     }
 
     function isPrimaryAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'proanfunyt@gmail.com';
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'proanfunyt@gmail.com';
     }
 
     function isAdmin() {
@@ -59,17 +61,25 @@ service cloud.firestore {
     function isValidCitizenAccount(data, uid) {
       return data.keys().hasAll([
         'uid', 'email', 'displayName', 'bio', 'favoriteDeck',
+        'yearGroup', 'tutorGroup', 'enrollmentLocked',
+        'validationStatus', 'changeRequestStatus',
+        'requestedYearGroup', 'requestedReason',
         'cabinId', 'deck', 'role', 'shipDuty',
         'boardingStatus', 'contractSigned',
-        'gradeLetter', 'gradePercent', 'employmentStatus', 'stipendCredits',
+        'gradeBand', 'gradeDisplay', 'targetGrade', 'flightPathStatus', 'atlRating',
+        'employmentStatus', 'stipendCredits',
         'creditScore', 'creditBalance', 'meritPoints', 'attendancePct',
         'infractionsCount', 'advisorNotes', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
         'uid', 'email', 'displayName', 'bio', 'favoriteDeck',
+        'yearGroup', 'tutorGroup', 'enrollmentLocked',
+        'validationStatus', 'changeRequestStatus',
+        'requestedYearGroup', 'requestedReason',
         'cabinId', 'deck', 'role', 'shipDuty',
         'boardingStatus', 'contractSigned',
-        'gradeLetter', 'gradePercent', 'employmentStatus', 'stipendCredits',
+        'gradeBand', 'gradeDisplay', 'targetGrade', 'flightPathStatus', 'atlRating',
+        'employmentStatus', 'stipendCredits',
         'creditScore', 'creditBalance', 'meritPoints', 'attendancePct',
         'infractionsCount', 'advisorNotes', 'createdAt', 'updatedAt'
       ]) &&
@@ -79,14 +89,24 @@ service cloud.firestore {
       isBoundedString(data.displayName, 1, 80) &&
       isBoundedString(data.bio, 0, 240) &&
       isBoundedString(data.favoriteDeck, 0, 48) &&
+      data.yearGroup in ['Year 7', 'Year 8', 'Year 9', 'Year 10', 'Year 11', 'Year 12', 'Year 13'] &&
+      isBoundedString(data.tutorGroup, 1, 24) &&
+      data.enrollmentLocked is bool &&
+      data.validationStatus in ['Draft', 'Pending Validation', 'Validated', 'Needs Revision'] &&
+      data.changeRequestStatus in ['None', 'Pending Review', 'Approved', 'Declined'] &&
+      isBoundedString(data.requestedYearGroup, 0, 24) &&
+      isBoundedString(data.requestedReason, 0, 300) &&
       isBoundedString(data.cabinId, 1, 48) &&
       isBoundedString(data.deck, 1, 48) &&
       isBoundedString(data.role, 1, 60) &&
       isBoundedString(data.shipDuty, 0, 80) &&
       data.boardingStatus in ['Pending Contract', 'Boarded & Active', 'Honor Standing', 'Conduct Review'] &&
       data.contractSigned is bool &&
-      data.gradeLetter in ['A', 'B', 'C', 'D', 'F'] &&
-      isBoundedInt(data.gradePercent, 0, 100) &&
+      data.gradeBand in ['9', '8', '7', '6', '5', '4', '3', '2', '1', 'U'] &&
+      isBoundedString(data.gradeDisplay, 1, 8) &&
+      isBoundedString(data.targetGrade, 1, 8) &&
+      data.flightPathStatus in ['Above Target', 'On Track', 'Near Target', 'Below Target'] &&
+      data.atlRating in ['1 - Outstanding', '2 - Good', '3 - Requires Improvement', '4 - Serious Concern'] &&
       data.employmentStatus in ['student', 'employed'] &&
       isBoundedInt(data.stipendCredits, 0, 50000) &&
       isBoundedInt(data.creditScore, 300, 850) &&
@@ -100,38 +120,103 @@ service cloud.firestore {
     }
 
     function isCitizenSelfCreateDefaults(data) {
-      return data.email == request.auth.token.email &&
+      return request.auth.token.email is string &&
+        data.email.lower() == request.auth.token.email.lower() &&
+        data.yearGroup == 'Year 7' &&
+        data.tutorGroup == 'Unassigned' &&
+        data.enrollmentLocked == false &&
+        data.validationStatus == 'Draft' &&
+        data.changeRequestStatus == 'None' &&
+        data.requestedYearGroup == '' &&
+        data.requestedReason == '' &&
         data.cabinId == 'Unassigned' &&
         data.deck == 'Unassigned' &&
         data.role == 'Student & Citizen' &&
         data.shipDuty == 'General Academy' &&
         data.boardingStatus == 'Pending Contract' &&
         data.contractSigned == false &&
-        data.gradeLetter == 'B' &&
-        data.gradePercent == 85 &&
+        data.gradeBand == '5' &&
+        data.gradeDisplay == '5' &&
+        data.targetGrade == '6' &&
+        data.flightPathStatus == 'On Track' &&
+        data.atlRating == '2 - Good' &&
         data.employmentStatus == 'student' &&
-        data.stipendCredits == 1950 &&
+        data.stipendCredits == 1550 &&
         data.creditScore == 680 &&
-        data.creditBalance == 1950 &&
+        data.creditBalance == 1550 &&
         data.meritPoints == 50 &&
         data.attendancePct == 100 &&
         data.infractionsCount == 0 &&
         data.advisorNotes == '';
     }
 
+    function isCitizenMigrateLegacy() {
+      return (existing().keys().hasAny(['gradeLetter', 'gradePercent']) || !existing().keys().hasAll(['yearGroup'])) &&
+        incoming().yearGroup == 'Year 7' &&
+        incoming().tutorGroup == 'Unassigned' &&
+        incoming().enrollmentLocked == false &&
+        incoming().validationStatus == 'Draft' &&
+        incoming().changeRequestStatus == 'None' &&
+        incoming().requestedYearGroup == '' &&
+        incoming().requestedReason == '' &&
+        incoming().gradeBand == '5' &&
+        incoming().gradeDisplay == '5' &&
+        incoming().targetGrade == '6' &&
+        incoming().flightPathStatus == 'On Track' &&
+        incoming().atlRating == '2 - Good' &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'yearGroup', 'tutorGroup', 'enrollmentLocked',
+          'validationStatus', 'changeRequestStatus',
+          'requestedYearGroup', 'requestedReason',
+          'gradeBand', 'gradeDisplay', 'targetGrade', 'flightPathStatus', 'atlRating',
+          'gradeLetter', 'gradePercent', 'updatedAt'
+        ]);
+    }
+
+    function isCitizenSubmitInitialSetup() {
+      return (!('enrollmentLocked' in existing()) || existing().enrollmentLocked == false) &&
+        incoming().enrollmentLocked == true &&
+        incoming().validationStatus == 'Pending Validation' &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'yearGroup', 'tutorGroup', 'employmentStatus',
+          'shipDuty', 'favoriteDeck', 'bio', 'enrollmentLocked',
+          'validationStatus', 'changeRequestStatus', 'requestedYearGroup', 'requestedReason',
+          'gradeBand', 'gradeDisplay', 'targetGrade', 'flightPathStatus', 'atlRating',
+          'gradeLetter', 'gradePercent', 'updatedAt'
+        ]);
+    }
+
+    function isCitizenRequestChange() {
+      return existing().enrollmentLocked == true &&
+        incoming().enrollmentLocked == true &&
+        incoming().changeRequestStatus == 'Pending Review' &&
+        incoming().requestedYearGroup in ['Year 7', 'Year 8', 'Year 9', 'Year 10', 'Year 11', 'Year 12', 'Year 13'] &&
+        isBoundedString(incoming().requestedReason, 5, 300) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'changeRequestStatus', 'requestedYearGroup', 'requestedReason', 'updatedAt'
+        ]);
+    }
+
+    function isCitizenSafeProfileEdit() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'bio', 'favoriteDeck', 'updatedAt'
+      ]);
+    }
+
     function isValidRosterEntry(data) {
       return data.keys().hasAll([
-        'name', 'cabinId', 'role', 'gradeLetter', 'creditScore', 'notes',
-        'createdBy', 'createdAt', 'updatedAt'
+        'name', 'cabinId', 'role', 'yearGroup', 'gradeDisplay', 'creditScore',
+        'notes', 'createdBy', 'createdAt', 'updatedAt'
       ]) &&
       data.keys().hasOnly([
-        'name', 'cabinId', 'role', 'gradeLetter', 'creditScore', 'notes',
-        'createdBy', 'createdAt', 'updatedAt'
+        'name', 'cabinId', 'role', 'yearGroup', 'gradeDisplay', 'creditScore',
+        'notes', 'createdBy', 'createdAt', 'updatedAt'
       ]) &&
       isBoundedString(data.name, 1, 80) &&
       isBoundedString(data.cabinId, 1, 48) &&
       isBoundedString(data.role, 1, 60) &&
-      data.gradeLetter in ['A', 'B', 'C', 'D', 'F'] &&
+      data.yearGroup in ['Year 7', 'Year 8', 'Year 9', 'Year 10', 'Year 11', 'Year 12', 'Year 13'] &&
+      isBoundedString(data.gradeDisplay, 1, 8) &&
       isBoundedInt(data.creditScore, 300, 850) &&
       isBoundedString(data.notes, 0, 300) &&
       isValidId(data.createdBy) &&
@@ -162,7 +247,8 @@ service cloud.firestore {
     // Collection Rules
     // -------------------------------------------------------------------------
 
-    // Citizen Accounts: PII isolated to owner & admin; only admin can list or set scores/grades
+    // Citizen Accounts: PII isolated to owner & admin; citizens can set Year once until locked,
+    // afterwards must submit a Change Request for Admin validation.
     match /citizens/{uid} {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
@@ -183,10 +269,12 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (
-            isOwner(uid) &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'bio', 'favoriteDeck', 'updatedAt'
-            ])
+            isOwner(uid) && (
+              isCitizenMigrateLegacy() ||
+              isCitizenSubmitInitialSetup() ||
+              isCitizenRequestChange() ||
+              isCitizenSafeProfileEdit()
+            )
           )
         );
 
@@ -212,7 +300,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'cabinId', 'role', 'gradeLetter', 'creditScore', 'notes', 'updatedAt'
+          'name', 'cabinId', 'role', 'yearGroup', 'gradeDisplay', 'creditScore', 'notes', 'updatedAt'
         ]);
 
       allow delete: if isValidId(entryId) && isAdmin();

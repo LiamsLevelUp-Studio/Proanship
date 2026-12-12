@@ -3,16 +3,19 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import {
   ContractMetadata,
@@ -24,15 +27,81 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 
 export const PRIMARY_ADMIN_EMAIL = 'proanfunyt@gmail.com';
 
-export type GradeLetter = 'A' | 'B' | 'C' | 'D' | 'F';
+export type YearGroup =
+  | 'Year 7'
+  | 'Year 8'
+  | 'Year 9'
+  | 'Year 10'
+  | 'Year 11'
+  | 'Year 12'
+  | 'Year 13';
+
+export type GradeBand = '9' | '8' | '7' | '6' | '5' | '4' | '3' | '2' | '1' | 'U';
+export type GradeModifier = '+' | '' | '-';
+export type FlightPathStatus =
+  | 'Above Target'
+  | 'On Track'
+  | 'Near Target'
+  | 'Below Target';
+export type AtlRating =
+  | '1 - Outstanding'
+  | '2 - Good'
+  | '3 - Requires Improvement'
+  | '4 - Serious Concern';
 export type EmploymentStatus = 'student' | 'employed';
 export type BoardingStatus =
   | 'Pending Contract'
   | 'Boarded & Active'
   | 'Honor Standing'
   | 'Conduct Review';
+export type ValidationStatus =
+  | 'Draft'
+  | 'Pending Validation'
+  | 'Validated'
+  | 'Needs Revision';
+export type ChangeRequestStatus =
+  | 'None'
+  | 'Pending Review'
+  | 'Approved'
+  | 'Declined';
 
-export const GRADE_LETTERS: GradeLetter[] = ['A', 'B', 'C', 'D', 'F'];
+export const YEAR_GROUPS: YearGroup[] = [
+  'Year 7',
+  'Year 8',
+  'Year 9',
+  'Year 10',
+  'Year 11',
+  'Year 12',
+  'Year 13',
+];
+
+export const GRADE_BANDS: GradeBand[] = [
+  '9',
+  '8',
+  '7',
+  '6',
+  '5',
+  '4',
+  '3',
+  '2',
+  '1',
+  'U',
+];
+
+export const FLIGHT_PATH_STATUSES: FlightPathStatus[] = [
+  'Above Target',
+  'On Track',
+  'Near Target',
+  'Below Target',
+];
+
+export const ATL_RATINGS: AtlRating[] = [
+  '1 - Outstanding',
+  '2 - Good',
+  '3 - Requires Improvement',
+  '4 - Serious Concern',
+];
+
 export const BOARDING_STATUSES: BoardingStatus[] = [
   'Pending Contract',
   'Boarded & Active',
@@ -40,20 +109,75 @@ export const BOARDING_STATUSES: BoardingStatus[] = [
   'Conduct Review',
 ];
 
+export const VALIDATION_STATUSES: ValidationStatus[] = [
+  'Draft',
+  'Pending Validation',
+  'Validated',
+  'Needs Revision',
+];
+
+export function getKeyStageLabel(yearGroup: YearGroup): string {
+  switch (yearGroup) {
+    case 'Year 7':
+    case 'Year 8':
+    case 'Year 9':
+      return 'Key Stage 3 (KS3)';
+    case 'Year 10':
+    case 'Year 11':
+      return 'Key Stage 4 · GCSE';
+    case 'Year 12':
+    case 'Year 13':
+      return 'Sixth Form (KS5)';
+  }
+}
+
+export function formatGradeDisplay(
+  band: GradeBand,
+  modifier: GradeModifier
+): string {
+  if (band === 'U') return 'U';
+  return `${band}${modifier}`;
+}
+
+export function parseGradeDisplay(display: string): {
+  band: GradeBand;
+  modifier: GradeModifier;
+} {
+  const clean = display.trim().toUpperCase();
+  if (!clean || clean.startsWith('U')) {
+    return { band: 'U', modifier: '' };
+  }
+  const first = clean[0] as GradeBand;
+  const band = GRADE_BANDS.includes(first) ? first : '5';
+  const rest = clean.slice(1);
+  const modifier: GradeModifier = rest === '+' ? '+' : rest === '-' ? '-' : '';
+  return { band, modifier };
+}
+
 export interface CitizenAccount {
   uid: string;
   email: string;
   displayName: string;
   bio: string;
   favoriteDeck: string;
+  yearGroup: YearGroup;
+  tutorGroup: string;
+  enrollmentLocked: boolean;
+  validationStatus: ValidationStatus;
+  changeRequestStatus: ChangeRequestStatus;
+  requestedYearGroup: string;
+  requestedReason: string;
   cabinId: string;
   deck: string;
   role: string;
   shipDuty: string;
   boardingStatus: BoardingStatus;
   contractSigned: boolean;
-  gradeLetter: GradeLetter;
-  gradePercent: number;
+  gradeBand: GradeBand;
+  gradeDisplay: string;
+  targetGrade: string;
+  flightPathStatus: FlightPathStatus;
+  atlRating: AtlRating;
   employmentStatus: EmploymentStatus;
   stipendCredits: number;
   creditScore: number;
@@ -71,7 +195,8 @@ export interface RosterEntry {
   name: string;
   cabinId: string;
   role: string;
-  gradeLetter: GradeLetter;
+  yearGroup: YearGroup;
+  gradeDisplay: string;
   creditScore: number;
   notes: string;
   createdBy: string;
@@ -86,49 +211,83 @@ export function getCreditTier(score: number): {
   if (score >= 800) {
     return {
       label: 'Exceptional',
-      description: 'Highest trust rating with priority workshop and research privileges.',
+      description:
+        'Highest trust rating with priority workshop and research privileges.',
     };
   }
   if (score >= 740) {
     return {
       label: 'Very Good',
-      description: 'Strong reliability across school, commons stewardship, and credits.',
+      description:
+        'Strong reliability across school, commons stewardship, and credits.',
     };
   }
   if (score >= 670) {
     return {
       label: 'Good',
-      description: 'Healthy citizen standing with full access to community resources.',
+      description:
+        'Healthy citizen standing with full access to community resources.',
     };
   }
   if (score >= 580) {
     return {
       label: 'Fair',
-      description: 'Standard standing; advisor check-ins help grow shipboard trust.',
+      description:
+        'Standard standing; advisor check-ins help grow shipboard trust.',
     };
   }
   return {
     label: 'Needs Support',
-    description: 'Paired with financial & restorative mentorship (basic needs always protected).',
+    description:
+      'Paired with financial & restorative mentorship (basic needs always protected).',
   };
 }
 
 export function getRecommendedStipend(
-  gradeLetter: GradeLetter,
+  gradeBand: GradeBand,
   employmentStatus: EmploymentStatus
 ): number {
   if (employmentStatus === 'employed') return 2800;
-  switch (gradeLetter) {
-    case 'A':
+  switch (gradeBand) {
+    case '9':
+    case '8':
       return 2400;
-    case 'B':
+    case '7':
+    case '6':
       return 1950;
-    case 'C':
+    case '5':
+    case '4':
       return 1550;
-    case 'D':
+    case '3':
+    case '2':
+    case '1':
+    case 'U':
       return 1250;
-    case 'F':
-      return 1000;
+  }
+}
+
+export function getGradeBandDescription(band: GradeBand): string {
+  switch (band) {
+    case '9':
+      return 'Grade 9 · Exceptional GCSE Mastery';
+    case '8':
+      return 'Grade 8 · Distinction Level';
+    case '7':
+      return 'Grade 7 · High Merit (Strong A Equiv.)';
+    case '6':
+      return 'Grade 6 · Upper Merit';
+    case '5':
+      return 'Grade 5 · Strong Pass';
+    case '4':
+      return 'Grade 4 · Standard Pass';
+    case '3':
+      return 'Grade 3 · Developing Foundation';
+    case '2':
+      return 'Grade 2 · Emerging Progress';
+    case '1':
+      return 'Grade 1 · Entry Level';
+    case 'U':
+      return 'Ungraded · Guided Support';
   }
 }
 
@@ -143,10 +302,88 @@ export function clampInt(val: number, minVal: number, maxVal: number): number {
   return Math.min(maxVal, Math.max(minVal, Math.round(val)));
 }
 
+export function normalizeCitizenAccount(
+  raw: Record<string, unknown>,
+  fallbackUid = ''
+): CitizenAccount {
+  const yearGroup = YEAR_GROUPS.includes(raw.yearGroup as YearGroup)
+    ? (raw.yearGroup as YearGroup)
+    : 'Year 7';
+  const gradeBand = GRADE_BANDS.includes(raw.gradeBand as GradeBand)
+    ? (raw.gradeBand as GradeBand)
+    : '5';
+  return {
+    uid: String(raw.uid ?? fallbackUid),
+    email: String(raw.email ?? ''),
+    displayName: String(raw.displayName ?? 'Proanship Citizen'),
+    bio: String(raw.bio ?? ''),
+    favoriteDeck: String(raw.favoriteDeck ?? ''),
+    yearGroup,
+    tutorGroup: String(raw.tutorGroup ?? 'Unassigned'),
+    enrollmentLocked: Boolean(raw.enrollmentLocked),
+    validationStatus: VALIDATION_STATUSES.includes(
+      raw.validationStatus as ValidationStatus
+    )
+      ? (raw.validationStatus as ValidationStatus)
+      : 'Draft',
+    changeRequestStatus:
+      raw.changeRequestStatus === 'Pending Review' ||
+      raw.changeRequestStatus === 'Approved' ||
+      raw.changeRequestStatus === 'Declined'
+        ? raw.changeRequestStatus
+        : 'None',
+    requestedYearGroup: String(raw.requestedYearGroup ?? ''),
+    requestedReason: String(raw.requestedReason ?? ''),
+    cabinId: String(raw.cabinId ?? 'Unassigned'),
+    deck: String(raw.deck ?? 'Unassigned'),
+    role: String(raw.role ?? 'Student & Citizen'),
+    shipDuty: String(raw.shipDuty ?? 'General Academy'),
+    boardingStatus: BOARDING_STATUSES.includes(
+      raw.boardingStatus as BoardingStatus
+    )
+      ? (raw.boardingStatus as BoardingStatus)
+      : 'Pending Contract',
+    contractSigned: Boolean(raw.contractSigned),
+    gradeBand,
+    gradeDisplay: String(raw.gradeDisplay ?? gradeBand),
+    targetGrade: String(raw.targetGrade ?? '6'),
+    flightPathStatus: FLIGHT_PATH_STATUSES.includes(
+      raw.flightPathStatus as FlightPathStatus
+    )
+      ? (raw.flightPathStatus as FlightPathStatus)
+      : 'On Track',
+    atlRating: ATL_RATINGS.includes(raw.atlRating as AtlRating)
+      ? (raw.atlRating as AtlRating)
+      : '2 - Good',
+    employmentStatus:
+      raw.employmentStatus === 'employed' ? 'employed' : 'student',
+    stipendCredits: Number.isFinite(Number(raw.stipendCredits))
+      ? Number(raw.stipendCredits)
+      : 1550,
+    creditScore: Number.isFinite(Number(raw.creditScore))
+      ? Number(raw.creditScore)
+      : 680,
+    creditBalance: Number.isFinite(Number(raw.creditBalance))
+      ? Number(raw.creditBalance)
+      : 1550,
+    meritPoints: Number.isFinite(Number(raw.meritPoints))
+      ? Number(raw.meritPoints)
+      : 50,
+    attendancePct: Number.isFinite(Number(raw.attendancePct))
+      ? Number(raw.attendancePct)
+      : 100,
+    infractionsCount: Number.isFinite(Number(raw.infractionsCount))
+      ? Number(raw.infractionsCount)
+      : 0,
+    advisorNotes: String(raw.advisorNotes ?? ''),
+    createdAt: (raw.createdAt as Timestamp | null) ?? null,
+    updatedAt: (raw.updatedAt as Timestamp | null) ?? null,
+  };
+}
+
 export async function checkIsAdmin(user: User | null): Promise<boolean> {
   if (!user || !user.emailVerified) return false;
-  if (user.email === PRIMARY_ADMIN_EMAIL) return true;
-  const path = `admins/${user.uid}`;
+  if ((user.email ?? '').toLowerCase() === PRIMARY_ADMIN_EMAIL) return true;
   try {
     const snap = await getDoc(doc(db, 'admins', user.uid));
     return snap.exists();
@@ -163,7 +400,36 @@ export async function ensureCitizenAccount(
   try {
     const existingSnap = await getDoc(docRef);
     if (existingSnap.exists()) {
-      return existingSnap.data() as CitizenAccount;
+      const raw = existingSnap.data() as Record<string, unknown>;
+      const normalized = normalizeCitizenAccount(raw, user.uid);
+      if (
+        raw.yearGroup === undefined ||
+        'gradeLetter' in raw ||
+        'gradePercent' in raw
+      ) {
+        try {
+          await updateDoc(docRef, {
+            yearGroup: normalized.yearGroup,
+            tutorGroup: normalized.tutorGroup,
+            enrollmentLocked: normalized.enrollmentLocked,
+            validationStatus: normalized.validationStatus,
+            changeRequestStatus: normalized.changeRequestStatus,
+            requestedYearGroup: normalized.requestedYearGroup,
+            requestedReason: normalized.requestedReason,
+            gradeBand: normalized.gradeBand,
+            gradeDisplay: normalized.gradeDisplay,
+            targetGrade: normalized.targetGrade,
+            flightPathStatus: normalized.flightPathStatus,
+            atlRating: normalized.atlRating,
+            gradeLetter: deleteField(),
+            gradePercent: deleteField(),
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // If migration is deferred until next edit, return normalized view cleanly
+        }
+      }
+      return normalized;
     }
 
     const displayName = clampStr(
@@ -179,18 +445,28 @@ export async function ensureCitizenAccount(
       displayName,
       bio: '',
       favoriteDeck: '',
+      yearGroup: 'Year 7' as YearGroup,
+      tutorGroup: 'Unassigned',
+      enrollmentLocked: false,
+      validationStatus: 'Draft' as ValidationStatus,
+      changeRequestStatus: 'None' as ChangeRequestStatus,
+      requestedYearGroup: '',
+      requestedReason: '',
       cabinId: 'Unassigned',
       deck: 'Unassigned',
       role: 'Student & Citizen',
       shipDuty: 'General Academy',
       boardingStatus: 'Pending Contract' as BoardingStatus,
       contractSigned: false,
-      gradeLetter: 'B' as GradeLetter,
-      gradePercent: 85,
+      gradeBand: '5' as GradeBand,
+      gradeDisplay: '5',
+      targetGrade: '6',
+      flightPathStatus: 'On Track' as FlightPathStatus,
+      atlRating: '2 - Good' as AtlRating,
       employmentStatus: 'student' as EmploymentStatus,
-      stipendCredits: 1950,
+      stipendCredits: 1550,
       creditScore: 680,
-      creditBalance: 1950,
+      creditBalance: 1550,
       meritPoints: 50,
       attendancePct: 100,
       infractionsCount: 0,
@@ -201,26 +477,83 @@ export async function ensureCitizenAccount(
 
     await setDoc(docRef, initialPayload);
     const createdSnap = await getDoc(docRef);
-    return (
-      (createdSnap.data() as CitizenAccount | undefined) ?? {
-        ...initialPayload,
-        createdAt: null,
-        updatedAt: null,
-      }
-    );
+    return createdSnap.exists()
+      ? normalizeCitizenAccount(
+          createdSnap.data() as Record<string, unknown>,
+          user.uid
+        )
+      : normalizeCitizenAccount(initialPayload, user.uid);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
-export async function updateOwnCitizenProfile(
+export async function submitInitialCitizenSetup(
   uid: string,
-  patch: { displayName: string; bio: string; favoriteDeck: string }
+  input: {
+    displayName: string;
+    yearGroup: YearGroup;
+    tutorGroup: string;
+    employmentStatus: EmploymentStatus;
+    shipDuty: string;
+    favoriteDeck: string;
+    bio: string;
+  }
 ): Promise<void> {
   const path = `citizens/${uid}`;
   try {
     await updateDoc(doc(db, 'citizens', uid), {
-      displayName: clampStr(patch.displayName, 80, 'Proanship Citizen'),
+      displayName: clampStr(input.displayName, 80, 'Proanship Citizen'),
+      yearGroup: YEAR_GROUPS.includes(input.yearGroup)
+        ? input.yearGroup
+        : 'Year 7',
+      tutorGroup: clampStr(input.tutorGroup, 24, 'Unassigned'),
+      employmentStatus:
+        input.employmentStatus === 'employed' ? 'employed' : 'student',
+      shipDuty: input.shipDuty.trim().slice(0, 80),
+      favoriteDeck: input.favoriteDeck.trim().slice(0, 48),
+      bio: input.bio.trim().slice(0, 240),
+      enrollmentLocked: true,
+      validationStatus: 'Pending Validation' as ValidationStatus,
+      gradeLetter: deleteField(),
+      gradePercent: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function requestYearOrDetailChange(
+  uid: string,
+  input: { requestedYearGroup: YearGroup; requestedReason: string }
+): Promise<void> {
+  const path = `citizens/${uid}`;
+  try {
+    await updateDoc(doc(db, 'citizens', uid), {
+      changeRequestStatus: 'Pending Review' as ChangeRequestStatus,
+      requestedYearGroup: YEAR_GROUPS.includes(input.requestedYearGroup)
+        ? input.requestedYearGroup
+        : 'Year 7',
+      requestedReason: clampStr(
+        input.requestedReason,
+        300,
+        'Please update my Year Group.'
+      ),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateCitizenSafePreferences(
+  uid: string,
+  patch: { bio: string; favoriteDeck: string }
+): Promise<void> {
+  const path = `citizens/${uid}`;
+  try {
+    await updateDoc(doc(db, 'citizens', uid), {
       bio: patch.bio.trim().slice(0, 240),
       favoriteDeck: patch.favoriteDeck.trim().slice(0, 48),
       updatedAt: serverTimestamp(),
@@ -233,28 +566,67 @@ export async function updateOwnCitizenProfile(
 export async function fetchAllCitizenAccounts(): Promise<CitizenAccount[]> {
   const path = 'citizens';
   try {
-    const q = query(
-      collection(db, 'citizens'),
-      orderBy('updatedAt', 'desc'),
-      limit(200)
-    );
+    const q = query(collection(db, 'citizens'), limit(200));
     const snap = await getDocs(q);
-    return snap.docs.map((d) => d.data() as CitizenAccount);
+    return snap.docs
+      .map((d) =>
+        normalizeCitizenAccount(d.data() as Record<string, unknown>, d.id)
+      )
+      .sort((a, b) => {
+        const at = a.updatedAt?.toMillis?.() ?? 0;
+        const bt = b.updatedAt?.toMillis?.() ?? 0;
+        return bt - at;
+      });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
 
+export function subscribeToCitizenAccounts(
+  onUpdate: (citizens: CitizenAccount[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'citizens'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) =>
+          normalizeCitizenAccount(d.data() as Record<string, unknown>, d.id)
+        )
+        .sort((a, b) => {
+          const at = a.updatedAt?.toMillis?.() ?? 0;
+          const bt = b.updatedAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onUpdate(list);
+    },
+    (error) => {
+      onError(error);
+    }
+  );
+}
+
 export interface AdminCitizenPatch {
   displayName: string;
+  yearGroup: YearGroup;
+  tutorGroup: string;
+  enrollmentLocked: boolean;
+  validationStatus: ValidationStatus;
+  changeRequestStatus: ChangeRequestStatus;
+  requestedYearGroup: string;
+  requestedReason: string;
   cabinId: string;
   deck: string;
   role: string;
   shipDuty: string;
   boardingStatus: BoardingStatus;
   contractSigned: boolean;
-  gradeLetter: GradeLetter;
-  gradePercent: number;
+  gradeBand: GradeBand;
+  gradeDisplay: string;
+  targetGrade: string;
+  flightPathStatus: FlightPathStatus;
+  atlRating: AtlRating;
   employmentStatus: EmploymentStatus;
   stipendCredits: number;
   creditScore: number;
@@ -271,8 +643,22 @@ export async function adminUpdateCitizenAccount(
 ): Promise<void> {
   const path = `citizens/${uid}`;
   try {
+    const cleanBand = GRADE_BANDS.includes(patch.gradeBand)
+      ? patch.gradeBand
+      : '5';
     await updateDoc(doc(db, 'citizens', uid), {
       displayName: clampStr(patch.displayName, 80, 'Proanship Citizen'),
+      yearGroup: YEAR_GROUPS.includes(patch.yearGroup)
+        ? patch.yearGroup
+        : 'Year 7',
+      tutorGroup: clampStr(patch.tutorGroup, 24, 'Unassigned'),
+      enrollmentLocked: Boolean(patch.enrollmentLocked),
+      validationStatus: VALIDATION_STATUSES.includes(patch.validationStatus)
+        ? patch.validationStatus
+        : 'Validated',
+      changeRequestStatus: patch.changeRequestStatus,
+      requestedYearGroup: patch.requestedYearGroup.trim().slice(0, 24),
+      requestedReason: patch.requestedReason.trim().slice(0, 300),
       cabinId: clampStr(patch.cabinId, 48, 'Unassigned'),
       deck: clampStr(patch.deck, 48, 'Unassigned'),
       role: clampStr(patch.role, 60, 'Student & Citizen'),
@@ -281,10 +667,15 @@ export async function adminUpdateCitizenAccount(
         ? patch.boardingStatus
         : 'Pending Contract',
       contractSigned: Boolean(patch.contractSigned),
-      gradeLetter: GRADE_LETTERS.includes(patch.gradeLetter)
-        ? patch.gradeLetter
-        : 'B',
-      gradePercent: clampInt(patch.gradePercent, 0, 100),
+      gradeBand: cleanBand,
+      gradeDisplay: clampStr(patch.gradeDisplay, 8, cleanBand),
+      targetGrade: clampStr(patch.targetGrade, 8, '6'),
+      flightPathStatus: FLIGHT_PATH_STATUSES.includes(patch.flightPathStatus)
+        ? patch.flightPathStatus
+        : 'On Track',
+      atlRating: ATL_RATINGS.includes(patch.atlRating)
+        ? patch.atlRating
+        : '2 - Good',
       employmentStatus:
         patch.employmentStatus === 'employed' ? 'employed' : 'student',
       stipendCredits: clampInt(patch.stipendCredits, 0, 50000),
@@ -294,6 +685,8 @@ export async function adminUpdateCitizenAccount(
       attendancePct: clampInt(patch.attendancePct, 0, 100),
       infractionsCount: clampInt(patch.infractionsCount, 0, 100),
       advisorNotes: patch.advisorNotes.trim().slice(0, 500),
+      gradeLetter: deleteField(),
+      gradePercent: deleteField(),
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -310,6 +703,26 @@ export async function adminDeleteCitizenAccount(uid: string): Promise<void> {
   }
 }
 
+function normalizeRosterDoc(id: string, raw: Record<string, unknown>): RosterEntry {
+  return {
+    id,
+    name: String(raw.name ?? 'Unnamed Citizen'),
+    cabinId: String(raw.cabinId ?? 'Unassigned'),
+    role: String(raw.role ?? 'Student & Citizen'),
+    yearGroup: YEAR_GROUPS.includes(raw.yearGroup as YearGroup)
+      ? (raw.yearGroup as YearGroup)
+      : 'Year 7',
+    gradeDisplay: String(raw.gradeDisplay ?? raw.gradeLetter ?? '5'),
+    creditScore: Number.isFinite(Number(raw.creditScore))
+      ? Number(raw.creditScore)
+      : 680,
+    notes: String(raw.notes ?? ''),
+    createdBy: String(raw.createdBy ?? ''),
+    createdAt: (raw.createdAt as Timestamp | null) ?? null,
+    updatedAt: (raw.updatedAt as Timestamp | null) ?? null,
+  };
+}
+
 export async function fetchRosterEntries(): Promise<RosterEntry[]> {
   const path = 'roster';
   try {
@@ -319,16 +732,35 @@ export async function fetchRosterEntries(): Promise<RosterEntry[]> {
       limit(200)
     );
     const snap = await getDocs(q);
-    return snap.docs.map((d) => {
-      const data = d.data() as Omit<RosterEntry, 'id'>;
-      return {
-        id: d.id,
-        ...data,
-      };
-    });
+    return snap.docs.map((d) =>
+      normalizeRosterDoc(d.id, d.data() as Record<string, unknown>)
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export function subscribeToRosterEntries(
+  onUpdate: (entries: RosterEntry[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'roster'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list = snap.docs
+        .map((d) => normalizeRosterDoc(d.id, d.data() as Record<string, unknown>))
+        .sort((a, b) => {
+          const at = a.createdAt?.toMillis?.() ?? 0;
+          const bt = b.createdAt?.toMillis?.() ?? 0;
+          return bt - at;
+        });
+      onUpdate(list);
+    },
+    (error) => {
+      onError(error);
+    }
+  );
 }
 
 export async function createRosterEntry(
@@ -337,7 +769,8 @@ export async function createRosterEntry(
     name: string;
     cabinId: string;
     role: string;
-    gradeLetter?: GradeLetter;
+    yearGroup?: YearGroup;
+    gradeDisplay?: string;
     creditScore?: number;
     notes?: string;
   }
@@ -348,10 +781,11 @@ export async function createRosterEntry(
       name: clampStr(input.name, 80, 'Unnamed Citizen'),
       cabinId: clampStr(input.cabinId, 48, 'Unassigned'),
       role: clampStr(input.role, 60, 'Student & Citizen'),
-      gradeLetter:
-        input.gradeLetter && GRADE_LETTERS.includes(input.gradeLetter)
-          ? input.gradeLetter
-          : ('B' as GradeLetter),
+      yearGroup:
+        input.yearGroup && YEAR_GROUPS.includes(input.yearGroup)
+          ? input.yearGroup
+          : ('Year 7' as YearGroup),
+      gradeDisplay: clampStr(input.gradeDisplay ?? '5', 8, '5'),
       creditScore: clampInt(input.creditScore ?? 680, 300, 850),
       notes: (input.notes ?? '').trim().slice(0, 300),
       createdBy: adminUid,
@@ -367,35 +801,6 @@ export async function createRosterEntry(
     };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
-  }
-}
-
-export async function updateRosterEntry(
-  id: string,
-  input: {
-    name: string;
-    cabinId: string;
-    role: string;
-    gradeLetter: GradeLetter;
-    creditScore: number;
-    notes: string;
-  }
-): Promise<void> {
-  const path = `roster/${id}`;
-  try {
-    await updateDoc(doc(db, 'roster', id), {
-      name: clampStr(input.name, 80, 'Unnamed Citizen'),
-      cabinId: clampStr(input.cabinId, 48, 'Unassigned'),
-      role: clampStr(input.role, 60, 'Student & Citizen'),
-      gradeLetter: GRADE_LETTERS.includes(input.gradeLetter)
-        ? input.gradeLetter
-        : 'B',
-      creditScore: clampInt(input.creditScore, 300, 850),
-      notes: input.notes.trim().slice(0, 300),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }
 

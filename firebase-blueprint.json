@@ -2,61 +2,93 @@
   "entities": {
     "CitizenAccount": {
       "title": "CitizenAccount",
-      "description": "Proanship passenger and student account storing identity, cabin assignment, academic grades, credit score, stipend credits, conduct metrics, and advisor notes.",
+      "description": "Proanship passenger and student account using English school year groups (Year 7-13), Thomas Adams GCSE 9-1 sub-grades, Attitude to Learning, credit score, stipend credits, and locked-year validation requests.",
       "type": "object",
       "properties": {
         "uid": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Firebase Authentication UID of the citizen."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "email": {
           "type": "string",
           "format": "email",
           "minLength": 3,
-          "maxLength": 160,
-          "description": "Verified account email address."
+          "maxLength": 160
         },
         "displayName": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80,
-          "description": "Citizen display name shown on cabin card and portal."
+          "maxLength": 80
         },
         "bio": {
           "type": "string",
-          "maxLength": 240,
-          "description": "Short personal bio or shipboard interests."
+          "maxLength": 240
         },
         "favoriteDeck": {
           "type": "string",
-          "maxLength": 48,
-          "description": "Citizen preferred ship deck or activity area."
+          "maxLength": 48
+        },
+        "yearGroup": {
+          "type": "string",
+          "enum": [
+            "Year 7",
+            "Year 8",
+            "Year 9",
+            "Year 10",
+            "Year 11",
+            "Year 12",
+            "Year 13"
+          ]
+        },
+        "tutorGroup": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "enrollmentLocked": {
+          "type": "boolean"
+        },
+        "validationStatus": {
+          "type": "string",
+          "enum": [
+            "Draft",
+            "Pending Validation",
+            "Validated",
+            "Needs Revision"
+          ]
+        },
+        "changeRequestStatus": {
+          "type": "string",
+          "enum": ["None", "Pending Review", "Approved", "Declined"]
+        },
+        "requestedYearGroup": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "requestedReason": {
+          "type": "string",
+          "maxLength": 300
         },
         "cabinId": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 48,
-          "description": "Assigned residential cabin identifier."
+          "maxLength": 48
         },
         "deck": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 48,
-          "description": "Assigned residential deck name."
+          "maxLength": 48
         },
         "role": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 60,
-          "description": "Citizen role aboard Proanship."
+          "maxLength": 60
         },
         "shipDuty": {
           "type": "string",
-          "maxLength": 80,
-          "description": "Assigned academy track, club, or ship duty."
+          "maxLength": 80
         },
         "boardingStatus": {
           "type": "string",
@@ -65,65 +97,76 @@
             "Boarded & Active",
             "Honor Standing",
             "Conduct Review"
-          ],
-          "description": "Current boarding and citizen standing status."
+          ]
         },
         "contractSigned": {
-          "type": "boolean",
-          "description": "Whether the citizen has signed the 150-year charter."
+          "type": "boolean"
         },
-        "gradeLetter": {
+        "gradeBand": {
           "type": "string",
-          "enum": ["A", "B", "C", "D", "F"],
-          "description": "Academic standing grade letter."
+          "enum": ["9", "8", "7", "6", "5", "4", "3", "2", "1", "U"]
         },
-        "gradePercent": {
-          "type": "integer",
-          "description": "Numeric academic average from 0 to 100."
+        "gradeDisplay": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "targetGrade": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
+        },
+        "flightPathStatus": {
+          "type": "string",
+          "enum": [
+            "Above Target",
+            "On Track",
+            "Near Target",
+            "Below Target"
+          ]
+        },
+        "atlRating": {
+          "type": "string",
+          "enum": [
+            "1 - Outstanding",
+            "2 - Good",
+            "3 - Requires Improvement",
+            "4 - Serious Concern"
+          ]
         },
         "employmentStatus": {
           "type": "string",
-          "enum": ["student", "employed"],
-          "description": "Whether citizen receives student stipend or job salary."
+          "enum": ["student", "employed"]
         },
         "stipendCredits": {
-          "type": "integer",
-          "description": "Monthly living stipend or salary credits (0 to 50000)."
+          "type": "integer"
         },
         "creditScore": {
-          "type": "integer",
-          "description": "Shipboard citizen credit score (300 to 850)."
+          "type": "integer"
         },
         "creditBalance": {
-          "type": "integer",
-          "description": "Available shipboard credit balance (0 to 1000000)."
+          "type": "integer"
         },
         "meritPoints": {
-          "type": "integer",
-          "description": "Positive community merit points (0 to 10000)."
+          "type": "integer"
         },
         "attendancePct": {
-          "type": "integer",
-          "description": "On-time 10:00 AM attendance percentage (0 to 100)."
+          "type": "integer"
         },
         "infractionsCount": {
-          "type": "integer",
-          "description": "Logged rule infraction count (0 to 100)."
+          "type": "integer"
         },
         "advisorNotes": {
           "type": "string",
-          "maxLength": 500,
-          "description": "Administrator and academic advisor feedback notes."
+          "maxLength": 500
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when account record was created."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the last account update."
+          "format": "date-time"
         }
       },
       "required": [
@@ -132,14 +175,24 @@
         "displayName",
         "bio",
         "favoriteDeck",
+        "yearGroup",
+        "tutorGroup",
+        "enrollmentLocked",
+        "validationStatus",
+        "changeRequestStatus",
+        "requestedYearGroup",
+        "requestedReason",
         "cabinId",
         "deck",
         "role",
         "shipDuty",
         "boardingStatus",
         "contractSigned",
-        "gradeLetter",
-        "gradePercent",
+        "gradeBand",
+        "gradeDisplay",
+        "targetGrade",
+        "flightPathStatus",
+        "atlRating",
         "employmentStatus",
         "stipendCredits",
         "creditScore",
@@ -154,64 +207,69 @@
     },
     "RosterEntry": {
       "title": "RosterEntry",
-      "description": "Admin-managed boarding roster and cabin card entry.",
+      "description": "Admin-managed boarding roster and manual cabin card entry using GCSE 9-1 grades.",
       "type": "object",
       "properties": {
         "name": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80,
-          "description": "Passenger full name."
+          "maxLength": 80
         },
         "cabinId": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 48,
-          "description": "Assigned cabin ID."
+          "maxLength": 48
         },
         "role": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 60,
-          "description": "Role aboard Proanship."
+          "maxLength": 60
         },
-        "gradeLetter": {
+        "yearGroup": {
           "type": "string",
-          "enum": ["A", "B", "C", "D", "F"],
-          "description": "Assigned grade letter."
+          "enum": [
+            "Year 7",
+            "Year 8",
+            "Year 9",
+            "Year 10",
+            "Year 11",
+            "Year 12",
+            "Year 13"
+          ]
+        },
+        "gradeDisplay": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8
         },
         "creditScore": {
-          "type": "integer",
-          "description": "Assigned credit score (300 to 850)."
+          "type": "integer"
         },
         "notes": {
           "type": "string",
-          "maxLength": 300,
-          "description": "Optional boarding note."
+          "maxLength": 300
         },
         "createdBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Admin UID who created this entry."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server creation timestamp."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server update timestamp."
+          "format": "date-time"
         }
       },
       "required": [
         "name",
         "cabinId",
         "role",
-        "gradeLetter",
+        "yearGroup",
+        "gradeDisplay",
         "creditScore",
         "notes",
         "createdBy",
@@ -225,24 +283,20 @@
       "type": "object",
       "properties": {
         "metadata": {
-          "type": "object",
-          "description": "Charter metadata fields used for Word and PNG export."
+          "type": "object"
         },
         "rules": {
-          "type": "array",
-          "description": "Bounded list of up to 20 charter rules."
+          "type": "array"
         },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Admin UID who updated charter settings."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the update."
+          "format": "date-time"
         }
       },
       "required": ["metadata", "rules", "updatedBy", "updatedAt"]
@@ -256,20 +310,17 @@
           "type": "string",
           "format": "email",
           "minLength": 3,
-          "maxLength": 160,
-          "description": "Admin email address."
+          "maxLength": 160
         },
         "addedBy": {
           "type": "string",
           "minLength": 1,
           "maxLength": 128,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "Primary admin UID who added this admin."
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when admin role was granted."
+          "format": "date-time"
         }
       },
       "required": ["email", "addedBy", "createdAt"]
@@ -280,7 +331,7 @@
       "schema": {
         "$ref": "#/entities/CitizenAccount"
       },
-      "description": "Citizen accounts storing grades, credit scores, stipend credits, cabin IDs, and conduct records. Readable and partially editable by owner; fully managed by Ship Administrators."
+      "description": "Citizen accounts storing English Year Group, Thomas Adams GCSE 9-1 grades, Attitude to Learning, credit score, stipend, and validation lock."
     },
     "/roster/{entryId}": {
       "schema": {
