@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   sendEmailVerification,
@@ -13,10 +13,12 @@ import {
   ArrowLeft,
   Check,
   Download,
+  KeyRound,
   Lock,
   LogIn,
   LogOut,
   MailCheck,
+  Printer,
   RefreshCw,
   Save,
   Send,
@@ -34,12 +36,27 @@ import {
   PRIMARY_ADMIN_EMAIL,
   requestYearOrDetailChange,
   submitInitialCitizenSetup,
+  subscribeToCitizenAccount,
   updateCitizenSafePreferences,
   YEAR_GROUPS,
   YearGroup,
 } from '../utils/citizenRecords';
 import { DEFAULT_METADATA } from '../data/contractData';
+import { getKeycardLevel, type KeycardId } from '../data/keycards';
 import { generateBoardingCardPng } from '../utils/exportCardPng';
+import {
+  generateKeycardDataUrl,
+  generateKeycardPng,
+  generateKeycardSheetPng,
+  type KeycardRenderInput,
+  sanitizeFilenameSegment,
+  triggerBlobDownload,
+} from '../utils/exportKeycardPng';
+import {
+  KeycardPrintSheet,
+  type PrintableKeycardItem,
+} from './KeycardPrintSheet';
+import { KeycardVisual } from './KeycardVisual';
 
 type AuthMode = 'signin' | 'signup';
 
@@ -97,32 +114,58 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
   // Safe profile preferences (deck & bio)
   const [favoriteDeck, setFavoriteDeck] = useState('');
   const [bio, setBio] = useState('');
+  const [prefsDirty, setPrefsDirty] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefsSuccess, setPrefsSuccess] = useState(false);
   const [prefsError, setPrefsError] = useState<string | null>(null);
 
   const [downloadingCard, setDownloadingCard] = useState(false);
+  const [keycardBusy, setKeycardBusy] = useState<string | null>(null);
+  const [keycardError, setKeycardError] = useState<string | null>(null);
+  const [printJob, setPrintJob] = useState<{
+    title: string;
+    items: PrintableKeycardItem[];
+  } | null>(null);
+
+  const prefsDirtyRef = useRef(false);
+  prefsDirtyRef.current = prefsDirty;
+  const userRef = useRef<User | null>(user);
+  userRef.current = user;
 
   const isVerified = Boolean(user?.emailVerified);
+  const currentUid = user?.uid ?? null;
 
   useEffect(() => {
-    if (!authReady || !user || isVerified) return;
+    const handleAfterPrint = () => {
+      setPrintJob(null);
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !currentUid || isVerified) return;
     const handleFocus = () => {
       void onRefreshAuth();
     };
     window.addEventListener('focus', handleFocus);
     return () => window.removeEventListener('focus', handleFocus);
-  }, [authReady, user, isVerified, onRefreshAuth]);
+  }, [authReady, currentUid, isVerified, onRefreshAuth]);
 
   useEffect(() => {
-    if (!authReady || !user || !isVerified) {
+    const activeUser = userRef.current;
+    if (!authReady || !currentUid || !activeUser || !isVerified) {
       setAccount(null);
+      setPrefsDirty(false);
       return;
     }
     let active = true;
+    let unsubscribe: (() => void) | null = null;
     setLoadingAccount(true);
     setAuthError(null);
-    ensureCitizenAccount(user)
+    setPrefsDirty(false);
+
+    ensureCitizenAccount(activeUser)
       .then((data) => {
         if (!active) return;
         setAccount(data);
@@ -137,6 +180,21 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
         setFavoriteDeck(data.favoriteDeck);
         setBio(data.bio);
         setLoadingAccount(false);
+
+        unsubscribe = subscribeToCitizenAccount(
+          currentUid,
+          (liveAccount) => {
+            if (!active) return;
+            setAccount(liveAccount);
+            if (!prefsDirtyRef.current) {
+              setFavoriteDeck(liveAccount.favoriteDeck);
+              setBio(liveAccount.bio);
+            }
+          },
+          () => {
+            // Retain the loaded citizen record if real-time sync briefly pauses
+          }
+        );
       })
       .catch(() => {
         if (!active) return;
@@ -145,8 +203,9 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
       });
     return () => {
       active = false;
+      if (unsubscribe) unsubscribe();
     };
-  }, [authReady, user, isVerified]);
+  }, [authReady, currentUid, isVerified]);
 
   const handleGoogleSignIn = async () => {
     setSubmittingAuth(true);
@@ -358,6 +417,7 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
         bio: bio.trim(),
         favoriteDeck: favoriteDeck.trim(),
       });
+      setPrefsDirty(false);
       setPrefsSuccess(true);
       setTimeout(() => setPrefsSuccess(false), 3000);
     } catch {
@@ -391,6 +451,95 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
       URL.revokeObjectURL(url);
     } finally {
       setDownloadingCard(false);
+    }
+  };
+
+  const buildMyKeycardInput = (
+    citizen: CitizenAccount,
+    levelId: KeycardId
+  ): KeycardRenderInput => ({
+    levelId,
+    holderName: citizen.displayName,
+    holderMeta: `${citizen.cabinId} · ${citizen.yearGroup}`,
+    holderSeed: `${citizen.uid}-${citizen.displayName}`,
+    blank: false,
+    shipName: DEFAULT_METADATA.shipName,
+  });
+
+  const handleDownloadKeycard = async (levelId: KeycardId) => {
+    if (!account) return;
+    setKeycardError(null);
+    setKeycardBusy(`dl-${levelId}`);
+    try {
+      const level = getKeycardLevel(levelId);
+      const blob = await generateKeycardPng(
+        buildMyKeycardInput(account, levelId)
+      );
+      const levelSlug = sanitizeFilenameSegment(level.code);
+      const nameSlug = sanitizeFilenameSegment(account.displayName);
+      triggerBlobDownload(
+        blob,
+        `proanship-keycard-${levelSlug}-${nameSlug}.png`
+      );
+    } catch {
+      setKeycardError('Could not download that keycard PNG. Please try again.');
+    } finally {
+      setKeycardBusy(null);
+    }
+  };
+
+  const handleDownloadAllKeycards = async () => {
+    if (!account || account.keycards.length === 0) return;
+    setKeycardError(null);
+    setKeycardBusy('dl-all');
+    try {
+      const inputs = account.keycards.map((id) =>
+        buildMyKeycardInput(account, id)
+      );
+      const blob = await generateKeycardSheetPng(
+        inputs,
+        `${DEFAULT_METADATA.shipName} · ${account.displayName}'s Keycards`
+      );
+      const nameSlug = sanitizeFilenameSegment(account.displayName);
+      triggerBlobDownload(blob, `proanship-keycards-${nameSlug}.png`);
+    } catch {
+      setKeycardError(
+        'Could not download your keycards sheet. Please try again.'
+      );
+    } finally {
+      setKeycardBusy(null);
+    }
+  };
+
+  const handlePrintKeycards = async (levelIds: KeycardId[], title: string) => {
+    if (!account || levelIds.length === 0) return;
+    setKeycardError(null);
+    setKeycardBusy(levelIds.length === 1 ? `pr-${levelIds[0]}` : 'pr-all');
+    try {
+      const items: PrintableKeycardItem[] = await Promise.all(
+        levelIds.map(async (id, idx) => {
+          const level = getKeycardLevel(id);
+          const dataUrl = await generateKeycardDataUrl(
+            buildMyKeycardInput(account, id)
+          );
+          return {
+            id: `${id}-${idx}`,
+            dataUrl,
+            label: `${level.code} ${level.zone} keycard for ${account.displayName}`,
+          };
+        })
+      );
+      setPrintJob({ title, items });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+      window.print();
+    } catch {
+      setPrintJob(null);
+      setKeycardError('Could not prepare keycards for printing.');
+    } finally {
+      setKeycardBusy(null);
     }
   };
 
@@ -696,7 +845,8 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
   const creditTier = getCreditTier(account?.creditScore ?? 680);
 
   return (
-    <div className="py-10 sm:py-14">
+    <>
+      <div className="no-print py-10 sm:py-14">
       <div className="max-w-[1340px] mx-auto px-4 sm:px-6 space-y-8">
         {/* Top Citizen Bar */}
         <div className="bg-white border border-stone-300/90 rounded-lg p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
@@ -931,6 +1081,22 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                       {account.meritPoints} Merit Points ·{' '}
                       {account.infractionsCount} Rule Infractions · Duty:{' '}
                       {account.shipDuty || 'General Academy'}
+                    </dd>
+                  </div>
+                  <div className="py-3 grid grid-cols-3 gap-3">
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-stone-500">
+                      Keycards
+                    </dt>
+                    <dd className="col-span-2 text-sm text-stone-800">
+                      {account.keycards.length > 0 ? (
+                        <span className="font-mono text-xs font-medium text-stone-900">
+                          {account.keycards
+                            .map((id) => getKeycardLevel(id).code)
+                            .join(' · ')}
+                        </span>
+                      ) : (
+                        <span className="text-stone-500">None assigned</span>
+                      )}
                     </dd>
                   </div>
                 </dl>
@@ -1277,7 +1443,10 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                           type="text"
                           maxLength={48}
                           value={favoriteDeck}
-                          onChange={(e) => setFavoriteDeck(e.target.value)}
+                          onChange={(e) => {
+                            setFavoriteDeck(e.target.value);
+                            setPrefsDirty(true);
+                          }}
                           placeholder="e.g., Deck 02 Oxygen Forests · Stargazing"
                           className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
                         />
@@ -1295,7 +1464,10 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                           rows={2}
                           maxLength={240}
                           value={bio}
-                          onChange={(e) => setBio(e.target.value)}
+                          onChange={(e) => {
+                            setBio(e.target.value);
+                            setPrefsDirty(true);
+                          }}
                           placeholder="Share your study interests or what you hope to build aboard Proanship..."
                           className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 placeholder:text-stone-400 focus:outline-none focus:border-[#7F1D1D]"
                         />
@@ -1308,8 +1480,8 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                         />
                         <span>
                           Thomas Adams 9–1 grades, Year Group, validation
-                          status, and credit scores are locked to Admin
-                          approval.
+                          status, keycards, and credit scores are locked to
+                          Admin approval.
                         </span>
                       </p>
 
@@ -1348,6 +1520,152 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                 )}
               </div>
             </div>
+
+            {/* Assigned Ship Security Keycards */}
+            <section className="bg-white border border-stone-300/90 rounded-lg p-6 sm:p-8 space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-stone-200 pb-4">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-[#7F1D1D]">
+                    Security Access Passes
+                  </p>
+                  <h2 className="mt-1 font-display text-2xl font-semibold text-stone-900">
+                    Assigned Ship Keycards
+                  </h2>
+                  <p className="mt-1 text-xs sm:text-sm text-stone-600">
+                    Keycards handed out by the Ship Administrator appear here
+                    automatically. Download or print them at true CR80 card size
+                    (85.6 × 54 mm).
+                  </p>
+                </div>
+
+                {account.keycards.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadAllKeycards()}
+                      disabled={Boolean(keycardBusy)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-stone-900 bg-stone-100 hover:bg-stone-200 border border-stone-300 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {keycardBusy === 'dl-all'
+                          ? 'Saving...'
+                          : `Download All (${account.keycards.length})`}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handlePrintKeycards(
+                          account.keycards,
+                          `${DEFAULT_METADATA.shipName} · ${account.displayName}'s Keycards`
+                        )
+                      }
+                      disabled={Boolean(keycardBusy)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#7F1D1D] hover:bg-[#691616] disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {keycardBusy === 'pr-all' ? 'Preparing...' : 'Print All'}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {keycardError && (
+                <p
+                  role="alert"
+                  className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-3.5 py-2.5"
+                >
+                  {keycardError}
+                </p>
+              )}
+
+              {account.keycards.length === 0 ? (
+                <div className="py-8 text-center space-y-2 bg-[#FAF6F0] border border-stone-200 rounded-md px-4">
+                  <KeyRound
+                    className="w-6 h-6 text-stone-400 mx-auto"
+                    aria-hidden="true"
+                  />
+                  <p className="text-sm font-medium text-stone-800">
+                    No keycards assigned yet
+                  </p>
+                  <p className="text-xs text-stone-600 max-w-md mx-auto">
+                    When the Ship Administrator hands you a keycard (from LVL 1
+                    Kitchen up to LVL ADMIN), it will show up here ready to view,
+                    download, or print.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                  {account.keycards.map((id) => {
+                    const level = getKeycardLevel(id);
+                    return (
+                      <div key={id} className="space-y-3">
+                        <KeycardVisual
+                          levelId={id}
+                          holderName={account.displayName}
+                          holderMeta={`${account.cabinId} · ${account.yearGroup}`}
+                          holderSeed={`${account.uid}-${account.displayName}`}
+                          roundLogoUrl={roundLogoUrl ?? ''}
+                          shipName={DEFAULT_METADATA.shipName}
+                          size="md"
+                        />
+                        <div className="flex items-center justify-between gap-2 px-0.5">
+                          <p className="text-xs text-stone-700 truncate">
+                            <span className="font-mono font-semibold text-stone-900">
+                              {level.code}
+                            </span>
+                            <span aria-hidden="true"> · </span>
+                            <span>
+                              {level.id === 'LVL_ADMIN'
+                                ? 'All Access'
+                                : level.zone}
+                            </span>
+                          </p>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadKeycard(id)}
+                              disabled={Boolean(keycardBusy)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-stone-800 bg-stone-100 hover:bg-stone-200 border border-stone-200 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Download
+                                className="w-3 h-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {keycardBusy === `dl-${id}` ? '...' : 'PNG'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void handlePrintKeycards(
+                                  [id],
+                                  `${DEFAULT_METADATA.shipName} · ${level.code} ${level.zone} (${account.displayName})`
+                                )
+                              }
+                              disabled={Boolean(keycardBusy)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-[#7F1D1D] bg-[#FAF6F0] hover:bg-[#F1E9DC] border border-[#7F1D1D]/30 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                            >
+                              <Printer
+                                className="w-3 h-3 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                {keycardBusy === `pr-${id}` ? '...' : 'Print'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
           </>
         ) : (
           <div className="bg-white border border-stone-300/90 rounded-lg p-8 text-center text-sm text-red-700">
@@ -1355,6 +1673,12 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
           </div>
         )}
       </div>
-    </div>
+      </div>
+
+      <KeycardPrintSheet
+        items={printJob?.items ?? []}
+        title={printJob?.title}
+      />
+    </>
   );
 };

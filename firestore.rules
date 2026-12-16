@@ -58,6 +58,15 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     // Entity Validation Helpers (Anti-Update-Gap)
     // -------------------------------------------------------------------------
+    function isValidKeycardsList(items) {
+      return items is list &&
+        items.size() <= 10 &&
+        items.hasOnly([
+          'LVL_1', 'LVL_2', 'LVL_3', 'LVL_4', 'LVL_5',
+          'LVL_6', 'LVL_7', 'LVL_8', 'LVL_9', 'LVL_ADMIN'
+        ]);
+    }
+
     function isValidCitizenAccount(data, uid) {
       return data.keys().hasAll([
         'uid', 'email', 'displayName', 'bio', 'favoriteDeck',
@@ -81,7 +90,7 @@ service cloud.firestore {
         'gradeBand', 'gradeDisplay', 'targetGrade', 'flightPathStatus', 'atlRating',
         'employmentStatus', 'stipendCredits',
         'creditScore', 'creditBalance', 'meritPoints', 'attendancePct',
-        'infractionsCount', 'advisorNotes', 'createdAt', 'updatedAt'
+        'infractionsCount', 'advisorNotes', 'keycards', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.uid) &&
       data.uid == uid &&
@@ -115,6 +124,7 @@ service cloud.firestore {
       isBoundedInt(data.attendancePct, 0, 100) &&
       isBoundedInt(data.infractionsCount, 0, 100) &&
       isBoundedString(data.advisorNotes, 0, 500) &&
+      (!('keycards' in data) || isValidKeycardsList(data.keycards)) &&
       data.createdAt is timestamp &&
       data.updatedAt is timestamp;
     }
@@ -147,7 +157,10 @@ service cloud.firestore {
         data.meritPoints == 50 &&
         data.attendancePct == 100 &&
         data.infractionsCount == 0 &&
-        data.advisorNotes == '';
+        data.advisorNotes == '' &&
+        'keycards' in data &&
+        data.keycards is list &&
+        data.keycards.size() == 0;
     }
 
     function isCitizenMigrateLegacy() {

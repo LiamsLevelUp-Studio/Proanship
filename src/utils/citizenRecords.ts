@@ -23,6 +23,7 @@ import {
   DEFAULT_METADATA,
   DEFAULT_RULES,
 } from '../data/contractData';
+import { type KeycardId, sanitizeKeycards } from '../data/keycards';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
 export const PRIMARY_ADMIN_EMAIL = 'proanfunyt@gmail.com';
@@ -186,6 +187,7 @@ export interface CitizenAccount {
   attendancePct: number;
   infractionsCount: number;
   advisorNotes: string;
+  keycards: KeycardId[];
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -376,6 +378,7 @@ export function normalizeCitizenAccount(
       ? Number(raw.infractionsCount)
       : 0,
     advisorNotes: String(raw.advisorNotes ?? ''),
+    keycards: sanitizeKeycards(raw.keycards),
     createdAt: (raw.createdAt as Timestamp | null) ?? null,
     updatedAt: (raw.updatedAt as Timestamp | null) ?? null,
   };
@@ -471,6 +474,7 @@ export async function ensureCitizenAccount(
       attendancePct: 100,
       infractionsCount: 0,
       advisorNotes: '',
+      keycards: [] as KeycardId[],
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
@@ -607,6 +611,25 @@ export function subscribeToCitizenAccounts(
   );
 }
 
+export function subscribeToCitizenAccount(
+  uid: string,
+  onUpdate: (account: CitizenAccount) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  return onSnapshot(
+    doc(db, 'citizens', uid),
+    (snap) => {
+      if (!snap.exists()) return;
+      onUpdate(
+        normalizeCitizenAccount(snap.data() as Record<string, unknown>, snap.id)
+      );
+    },
+    (error) => {
+      onError(error);
+    }
+  );
+}
+
 export interface AdminCitizenPatch {
   displayName: string;
   yearGroup: YearGroup;
@@ -635,6 +658,7 @@ export interface AdminCitizenPatch {
   attendancePct: number;
   infractionsCount: number;
   advisorNotes: string;
+  keycards: KeycardId[];
 }
 
 export async function adminUpdateCitizenAccount(
@@ -685,6 +709,24 @@ export async function adminUpdateCitizenAccount(
       attendancePct: clampInt(patch.attendancePct, 0, 100),
       infractionsCount: clampInt(patch.infractionsCount, 0, 100),
       advisorNotes: patch.advisorNotes.trim().slice(0, 500),
+      keycards: sanitizeKeycards(patch.keycards),
+      gradeLetter: deleteField(),
+      gradePercent: deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function adminUpdateCitizenKeycards(
+  uid: string,
+  keycards: KeycardId[]
+): Promise<void> {
+  const path = `citizens/${uid}`;
+  try {
+    await updateDoc(doc(db, 'citizens', uid), {
+      keycards: sanitizeKeycards(keycards),
       gradeLetter: deleteField(),
       gradePercent: deleteField(),
       updatedAt: serverTimestamp(),

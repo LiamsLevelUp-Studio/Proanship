@@ -160,6 +160,10 @@
           "type": "string",
           "maxLength": 500
         },
+        "keycards": {
+          "type": "array",
+          "description": "Admin-assigned ship security keycard IDs (LVL_1 through LVL_9 and LVL_ADMIN). Read-only for citizens; LVL_ADMIN is an in-world credential and does not grant database admin access."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

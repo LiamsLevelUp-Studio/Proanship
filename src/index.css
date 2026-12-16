@@ -13,7 +13,16 @@
   }
 }
 
+@page {
+  margin: 10mm;
+}
+
 @media print {
+  * {
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
   body {
     background: #ffffff !important;
     color: #000000 !important;

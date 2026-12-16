@@ -6,6 +6,7 @@
 3. **Email Verification Gate**: Every authenticated read/write requires `request.auth.token.email_verified == true`.
 4. **Immutable Ownership & Server Timestamps**: `uid`, `email`, and `createdAt` cannot change after creation, and `createdAt`/`updatedAt` must equal `request.time`.
 5. **Admin-Only Manifest & Charter**: `/roster/{entryId}` and `/charter/{docId}` are exclusively accessible to `isAdmin()`. `/admins/{uid}` is writable only by the bootstrapped primary admin (`proanfunyt@gmail.com`).
+6. **Admin-Only Ship Security Keycards**: `keycards` on `/citizens/{uid}` is an optional array of at most 10 strictly allowlisted IDs (`LVL_1`–`LVL_9`, `LVL_ADMIN`). Self-created citizen accounts must initialize `keycards` to `[]`, and citizens can never add, alter, or remove `keycards` on update. Assigning `LVL_ADMIN` issues the in-world All Access ship keycard only and never grants Firestore `isAdmin()` privileges.
 
 ## 2. Dirty Dozen Adversarial Payloads (Expected: `PERMISSION_DENIED`)
 1. **Unauthenticated Citizen Read**: Unauthenticated client requests `get /citizens/userA`.
@@ -20,3 +21,5 @@
 10. **Non-Admin Roster Tampering**: Signed-in regular citizen tries to `get`, `list`, or `create` `/roster/entry1`.
 11. **Non-Admin Self-Promotion to `/admins`**: Signed-in `userB` tries to create `/admins/userB`.
 12. **Out-of-Bounds Credit Score Value**: Admin attempts to update `creditScore: 9999` (outside `300..850`) or `gradePercent: 150` (outside `0..100`).
+13. **Self-Granting Keycard Escalation**: Signed-in `userB` attempts to create or update `/citizens/userB` with `keycards: ["LVL_ADMIN"]` or `["LVL_8"]`.
+14. **Invalid or Oversized Keycard Array**: Admin or user attempts to write `keycards: ["SUPERUSER"]` or an array of 11+ elements on `/citizens/userB`.

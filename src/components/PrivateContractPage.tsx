@@ -12,11 +12,13 @@ import {
   Download,
   Eraser,
   FileText,
+  KeyRound,
   Lock,
   LogIn,
   LogOut,
   MailCheck,
   Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -30,12 +32,20 @@ import {
   DEFAULT_METADATA,
   DEFAULT_RULES,
 } from '../data/contractData';
+import {
+  getKeycardLevel,
+  KEYCARD_IDS,
+  KEYCARD_LEVELS,
+  type KeycardId,
+  sanitizeKeycards,
+} from '../data/keycards';
 import { auth, googleProvider } from '../firebase';
 import { formatFirebaseAuthError } from '../utils/authHelpers';
 import {
   AdminCitizenPatch,
   adminDeleteCitizenAccount,
   adminUpdateCitizenAccount,
+  adminUpdateCitizenKeycards,
   ATL_RATINGS,
   AtlRating,
   BOARDING_STATUSES,
@@ -73,9 +83,22 @@ import {
   generateBoardingCardPng,
 } from '../utils/exportCardPng';
 import { generateContractDocx } from '../utils/exportDocx';
+import {
+  generateKeycardDataUrl,
+  generateKeycardPng,
+  generateKeycardSheetPng,
+  type KeycardRenderInput,
+  sanitizeFilenameSegment,
+  triggerBlobDownload,
+} from '../utils/exportKeycardPng';
 import { ContractWorkbench } from './ContractWorkbench';
+import {
+  KeycardPrintSheet,
+  type PrintableKeycardItem,
+} from './KeycardPrintSheet';
+import { KeycardsStudio } from './KeycardsStudio';
 
-type PrivateTab = 'accounts' | 'cards' | 'contract';
+type PrivateTab = 'accounts' | 'keycards' | 'cards' | 'contract';
 type CitizenFilter = 'All' | 'Needs Action' | YearGroup;
 
 interface PrivateContractPageProps {
@@ -146,10 +169,42 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   const [exportError, setExportError] = useState<string | null>(null);
   const [saveBanner, setSaveBanner] = useState<string | null>(null);
 
+  // Keycards Studio & CR80 print job state
+  const [updatingKeycardKey, setUpdatingKeycardKey] = useState<string | null>(
+    null
+  );
+  const [keycardStudioError, setKeycardStudioError] = useState<string | null>(
+    null
+  );
+  const [keycardStudioSuccess, setKeycardStudioSuccess] = useState<
+    string | null
+  >(null);
+  const [printingKeycards, setPrintingKeycards] = useState(false);
+  const [downloadingDraftKeycards, setDownloadingDraftKeycards] =
+    useState(false);
+  const [printJob, setPrintJob] = useState<{
+    title: string;
+    items: PrintableKeycardItem[];
+  } | null>(null);
+
   const selectedUidRef = React.useRef<string | null>(null);
   selectedUidRef.current = selectedUid;
   const draftDirtyRef = React.useRef<boolean>(false);
   draftDirtyRef.current = draftDirty;
+
+  useEffect(() => {
+    const handleAfterPrint = () => {
+      setPrintJob(null);
+    };
+    window.addEventListener('afterprint', handleAfterPrint);
+    return () => window.removeEventListener('afterprint', handleAfterPrint);
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'contract') {
+      setPrintJob(null);
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
@@ -247,6 +302,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       attendancePct: c.attendancePct,
       infractionsCount: c.infractionsCount,
       advisorNotes: c.advisorNotes,
+      keycards: sanitizeKeycards(c.keycards),
     };
   }
 
@@ -467,6 +523,124 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       }
     } catch {
       setCitizenSaveError('Could not delete citizen record.');
+    }
+  };
+
+  const handleToggleCitizenKeycard = async (
+    citizen: CitizenAccount,
+    levelId: KeycardId
+  ) => {
+    const key = `${citizen.uid}:${levelId}`;
+    const level = getKeycardLevel(levelId);
+    const hasCard = citizen.keycards.includes(levelId);
+    const nextKeycards = hasCard
+      ? citizen.keycards.filter((id) => id !== levelId)
+      : sanitizeKeycards([...citizen.keycards, levelId]);
+
+    setUpdatingKeycardKey(key);
+    setKeycardStudioError(null);
+    setKeycardStudioSuccess(null);
+    try {
+      await adminUpdateCitizenKeycards(citizen.uid, nextKeycards);
+      setCitizens((prev) =>
+        prev.map((c) =>
+          c.uid === citizen.uid ? { ...c, keycards: nextKeycards } : c
+        )
+      );
+      setDraft((prev) =>
+        prev && selectedUidRef.current === citizen.uid
+          ? { ...prev, keycards: nextKeycards }
+          : prev
+      );
+      const msg = hasCard
+        ? `Revoked ${level.code} (${level.zone}) from ${citizen.displayName}.`
+        : `Handed out ${level.code} (${level.zone}) to ${citizen.displayName}.`;
+      setKeycardStudioSuccess(msg);
+      window.setTimeout(() => {
+        setKeycardStudioSuccess((prev) => (prev === msg ? null : prev));
+      }, 3500);
+    } catch {
+      setKeycardStudioError(
+        `Could not update ${level.code} for ${citizen.displayName}. Make sure their record is saved and try again.`
+      );
+    } finally {
+      setUpdatingKeycardKey(null);
+    }
+  };
+
+  const handlePrintKeycards = async (
+    inputs: KeycardRenderInput[],
+    title: string
+  ) => {
+    if (inputs.length === 0) return;
+    setPrintingKeycards(true);
+    try {
+      const items: PrintableKeycardItem[] = await Promise.all(
+        inputs.map(async (input, idx) => {
+          const level = getKeycardLevel(input.levelId);
+          const dataUrl = await generateKeycardDataUrl(input);
+          return {
+            id: `${input.levelId}-${idx}`,
+            dataUrl,
+            label: `${level.code} ${level.zone} keycard`,
+          };
+        })
+      );
+      setPrintJob({ title, items });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 150));
+      window.print();
+    } catch (err) {
+      setPrintJob(null);
+      throw err;
+    } finally {
+      setPrintingKeycards(false);
+    }
+  };
+
+  const buildDraftKeycardInputs = (
+    citizen: CitizenAccount,
+    currentDraft: AdminCitizenPatch
+  ): KeycardRenderInput[] =>
+    sanitizeKeycards(currentDraft.keycards).map((levelId) => ({
+      levelId,
+      holderName: currentDraft.displayName,
+      holderMeta: `${currentDraft.cabinId} · ${currentDraft.yearGroup}`,
+      holderSeed: `${citizen.uid}-${currentDraft.displayName}`,
+      blank: false,
+      shipName: metadata.shipName,
+    }));
+
+  const handleDownloadDraftKeycards = async (
+    citizen: CitizenAccount,
+    currentDraft: AdminCitizenPatch
+  ) => {
+    const inputs = buildDraftKeycardInputs(citizen, currentDraft);
+    if (inputs.length === 0) return;
+    setDownloadingDraftKeycards(true);
+    setCitizenSaveError(null);
+    try {
+      const nameSlug = sanitizeFilenameSegment(currentDraft.displayName);
+      if (inputs.length === 1) {
+        const level = getKeycardLevel(inputs[0].levelId);
+        const blob = await generateKeycardPng(inputs[0]);
+        triggerBlobDownload(
+          blob,
+          `proanship-keycard-${sanitizeFilenameSegment(level.code)}-${nameSlug}.png`
+        );
+      } else {
+        const blob = await generateKeycardSheetPng(
+          inputs,
+          `${metadata.shipName} · ${currentDraft.displayName}'s Keycards`
+        );
+        triggerBlobDownload(blob, `proanship-keycards-${nameSlug}.png`);
+      }
+    } catch {
+      setCitizenSaveError('Could not download assigned keycards.');
+    } finally {
+      setDownloadingDraftKeycards(false);
     }
   };
 
@@ -967,7 +1141,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
 
   // Unlocked Admin Console
   return (
-    <div className="pb-16">
+    <div className="pb-16 print:pb-0">
       {/* Admin Header Strip */}
       <div className="no-print bg-white border-b border-stone-300/80">
         <div className="max-w-[1340px] mx-auto px-4 sm:px-6 py-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -999,7 +1173,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                 role="tab"
                 aria-selected={activeTab === 'accounts'}
                 onClick={() => setActiveTab('accounts')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === 'accounts'
                     ? 'bg-[#7F1D1D] text-white'
                     : 'text-stone-700 hover:text-stone-950'
@@ -1010,9 +1184,22 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
               <button
                 type="button"
                 role="tab"
+                aria-selected={activeTab === 'keycards'}
+                onClick={() => setActiveTab('keycards')}
+                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  activeTab === 'keycards'
+                    ? 'bg-[#7F1D1D] text-white'
+                    : 'text-stone-700 hover:text-stone-950'
+                }`}
+              >
+                Keycards
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={activeTab === 'cards'}
                 onClick={() => setActiveTab('cards')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === 'cards'
                     ? 'bg-[#7F1D1D] text-white'
                     : 'text-stone-700 hover:text-stone-950'
@@ -1025,7 +1212,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                 role="tab"
                 aria-selected={activeTab === 'contract'}
                 onClick={() => setActiveTab('contract')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                   activeTab === 'contract'
                     ? 'bg-[#7F1D1D] text-white'
                     : 'text-stone-700 hover:text-stone-950'
@@ -1061,7 +1248,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       </div>
 
       {adminLoadError && (
-        <div className="max-w-[1340px] mx-auto px-4 sm:px-6 pt-6">
+        <div className="no-print max-w-[1340px] mx-auto px-4 sm:px-6 pt-6">
           <p
             role="alert"
             className="text-xs font-medium text-red-700 bg-red-50 border border-red-200 rounded-md px-4 py-3"
@@ -1240,6 +1427,22 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                             <span>{c.email}</span>
                             <span aria-hidden="true"> · </span>
                             <span>Cabin: {c.cabinId}</span>
+                            {c.keycards.length > 0 && (
+                              <>
+                                <span aria-hidden="true"> · </span>
+                                <span className="font-mono text-stone-700 font-medium">
+                                  {c.keycards.includes('LVL_ADMIN')
+                                    ? c.keycards.length === 1
+                                      ? 'LVL ADMIN'
+                                      : `${c.keycards.length} keycards · LVL ADMIN`
+                                    : `${c.keycards.length} ${
+                                        c.keycards.length === 1
+                                          ? 'keycard'
+                                          : 'keycards'
+                                      }`}
+                                </span>
+                              </>
+                            )}
                           </p>
                         </button>
                       </li>
@@ -2038,6 +2241,163 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                     </div>
                   </div>
 
+                  {/* Section 04: Assigned Security Keycards */}
+                  <div className="space-y-4 pt-6 border-t border-stone-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <KeyRound
+                          className="w-4 h-4 text-[#7F1D1D] shrink-0"
+                          aria-hidden="true"
+                        />
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-[#7F1D1D]">
+                          04. Assigned Security Keycards
+                        </h3>
+                        <span className="font-mono text-xs text-stone-500 tabular-nums">
+                          · {draft.keycards.length} / 10
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateDraft({ ...draft, keycards: [...KEYCARD_IDS] })
+                          }
+                          className="font-semibold text-stone-700 hover:text-[#7F1D1D] cursor-pointer whitespace-nowrap"
+                        >
+                          Grant All
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateDraft({ ...draft, keycards: [] })}
+                          className="font-medium text-stone-500 hover:text-stone-900 cursor-pointer whitespace-nowrap"
+                        >
+                          Clear All
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {KEYCARD_LEVELS.map((level) => {
+                        const active = draft.keycards.includes(level.id);
+                        return (
+                          <button
+                            key={level.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() => {
+                              const next = active
+                                ? draft.keycards.filter((id) => id !== level.id)
+                                : sanitizeKeycards([...draft.keycards, level.id]);
+                              updateDraft({ ...draft, keycards: next });
+                            }}
+                            className={`flex items-center justify-between gap-2.5 px-3 py-2.5 rounded-md border text-left transition-colors cursor-pointer ${
+                              active
+                                ? 'bg-[#FAF6F0] border-[#7F1D1D]'
+                                : 'bg-white border-stone-200 hover:border-stone-400'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <span
+                                className={`w-[72px] px-1.5 py-1 rounded font-mono text-[10px] font-bold text-center whitespace-nowrap shrink-0 tabular-nums ${level.tw.selectorTile}`}
+                              >
+                                {level.code}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-stone-900 truncate">
+                                  {level.zone}
+                                </p>
+                                <p className="text-[11px] text-stone-500 truncate">
+                                  {level.id === 'LVL_ADMIN'
+                                    ? 'All access · Everything'
+                                    : level.scope}
+                                </p>
+                              </div>
+                            </div>
+
+                            <span
+                              aria-hidden="true"
+                              className={`w-5 h-5 rounded flex items-center justify-center shrink-0 border ${
+                                active
+                                  ? 'bg-[#7F1D1D] border-[#7F1D1D] text-white'
+                                  : 'bg-stone-50 border-stone-300 text-transparent'
+                              }`}
+                            >
+                              <Check className="w-3 h-3" />
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <p className="text-xs text-stone-500 leading-relaxed">
+                      Click <strong>Save Citizen Record</strong> below to apply
+                      keycard changes, or toggle instantly from the{' '}
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('keycards')}
+                        className="font-semibold text-[#7F1D1D] hover:underline cursor-pointer"
+                      >
+                        Keycards
+                      </button>{' '}
+                      tab. Assigning <span className="font-mono">LVL ADMIN</span>{' '}
+                      grants the in-world All Access keycard only and does not
+                      unlock Private Access.
+                    </p>
+
+                    {draft.keycards.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleDownloadDraftKeycards(
+                              selectedCitizen,
+                              draft
+                            )
+                          }
+                          disabled={downloadingDraftKeycards || printingKeycards}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-stone-900 bg-stone-100 hover:bg-stone-200 border border-stone-300 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Download
+                            className="w-3.5 h-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {downloadingDraftKeycards
+                              ? 'Saving...'
+                              : 'Download Assigned (.png)'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCitizenSaveError(null);
+                            void handlePrintKeycards(
+                              buildDraftKeycardInputs(selectedCitizen, draft),
+                              `${metadata.shipName} · ${draft.displayName}'s Keycards`
+                            ).catch(() => {
+                              setCitizenSaveError(
+                                'Could not prepare assigned keycards for printing.'
+                              );
+                            });
+                          }}
+                          disabled={printingKeycards || downloadingDraftKeycards}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#7F1D1D] bg-[#FAF6F0] hover:bg-[#F1E9DC] border border-[#7F1D1D]/30 disabled:opacity-60 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                        >
+                          <Printer
+                            className="w-3.5 h-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {printingKeycards
+                              ? 'Preparing...'
+                              : `Print Assigned (${draft.keycards.length})`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   {citizenSaveError && (
                     <p
                       role="alert"
@@ -2104,7 +2464,24 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
         </section>
       )}
 
-      {/* TAB 2: Cabin Cards & Boarding Roster */}
+      {/* TAB 2: Ship Security Keycards Studio */}
+      {activeTab === 'keycards' && (
+        <section className="no-print max-w-[1340px] mx-auto px-4 sm:px-6 pt-10">
+          <KeycardsStudio
+            citizens={citizens}
+            roundLogoUrl={roundLogoUrl}
+            shipName={metadata.shipName}
+            onToggleCitizenKeycard={handleToggleCitizenKeycard}
+            onPrintCards={handlePrintKeycards}
+            printing={printingKeycards}
+            updatingKey={updatingKeycardKey}
+            errorMessage={keycardStudioError}
+            successMessage={keycardStudioSuccess}
+          />
+        </section>
+      )}
+
+      {/* TAB 3: Cabin Cards & Boarding Roster */}
       {activeTab === 'cards' && (
         <section className="no-print max-w-[1340px] mx-auto px-4 sm:px-6 pt-10">
           <div className="mb-8 flex flex-col lg:flex-row lg:items-end justify-between gap-6">
@@ -2558,21 +2935,28 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
         </section>
       )}
 
-      {/* TAB 3: Full Contract Workbench */}
+      {/* TAB 4: Full Contract Workbench */}
       {activeTab === 'contract' && (
-        <ContractWorkbench
-          metadata={metadata}
-          rules={rules}
-          roundLogoUrl={roundLogoUrl}
-          isExporting={isExporting}
-          exportSuccess={exportSuccess}
-          exportError={exportError}
-          onChangeMetadata={handleChangeMetadata}
-          onUpdateRule={handleUpdateRule}
-          onResetAll={handleResetAll}
-          onDownloadWord={handleDownloadWord}
-        />
+        <div className={printJob ? 'no-print' : ''}>
+          <ContractWorkbench
+            metadata={metadata}
+            rules={rules}
+            roundLogoUrl={roundLogoUrl}
+            isExporting={isExporting}
+            exportSuccess={exportSuccess}
+            exportError={exportError}
+            onChangeMetadata={handleChangeMetadata}
+            onUpdateRule={handleUpdateRule}
+            onResetAll={handleResetAll}
+            onDownloadWord={handleDownloadWord}
+          />
+        </div>
       )}
+
+      <KeycardPrintSheet
+        items={printJob?.items ?? []}
+        title={printJob?.title}
+      />
     </div>
   );
 };

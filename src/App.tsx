@@ -128,7 +128,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F2EB] text-[#1C1917] flex flex-col">
+    <div className="min-h-screen bg-[#F5F2EB] text-[#1C1917] flex flex-col print:bg-white print:min-h-0">
       {/* Top Navigation Bar: Strict 3-Zone Contract */}
       <header className="no-print sticky top-0 z-30 bg-[#F5F2EB]/95 backdrop-blur-sm border-b border-stone-300/80">
         <div className="max-w-[1340px] mx-auto px-6 py-3.5 flex items-center justify-between gap-8">
