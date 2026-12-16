@@ -9,6 +9,14 @@ import { createRoundLogoPng } from './roundLogo';
 export const KEYCARD_WIDTH = 1050;
 export const KEYCARD_HEIGHT = 660;
 
+// Exact ISO 216 A4 portrait dimensions at 300 DPI (210 mm x 297 mm)
+const A4_WIDTH_MM = 210;
+const A4_WIDTH_PX = 2480;
+const A4_HEIGHT_PX = 3508;
+const PX_PER_MM = A4_WIDTH_PX / A4_WIDTH_MM;
+const PNG_300_DPI_PPM = 11811; // 300 DPI in pixels per meter
+const CR80_WIDTH_MM = 85.6;
+
 export interface KeycardRenderInput {
   levelId: KeycardId;
   holderName?: string;
@@ -465,8 +473,12 @@ export async function generateKeycardPng(
 }
 
 /**
- * Generates a printable 2-column PNG sheet with dashed cut guides
- * containing 1 to 10 Proanship CR80 security keycards.
+ * Generates an exact ISO A4 portrait PNG sheet (2480 x 3508 px at 300 DPI,
+ * 210 x 297 mm with embedded pHYs DPI metadata) and dashed cut guides.
+ * - 1 to 8 cards render at true CR80 credit-card width (85.6 mm).
+ * - 9 to 10 cards scale slightly (~80.9 x 50.8 mm, exact CR80 aspect ratio)
+ *   in a 2 x 5 grid with generous printer-safe margins (15+ mm top/sides,
+ *   13.6 mm bottom) so every card fits on one A4 page without getting cut off.
  */
 export async function generateKeycardSheetPng(
   items: KeycardRenderInput[],
@@ -478,63 +490,203 @@ export async function generateKeycardSheetPng(
 
   const cols = items.length === 1 ? 1 : 2;
   const rows = Math.ceil(items.length / cols);
-  const padX = 72;
-  const headerTop = 104;
-  const padBottom = 68;
-  const gapX = 52;
-  const gapY = 44;
+  const compactRows = rows >= 5;
 
-  const sheetWidth = padX * 2 + cols * KEYCARD_WIDTH + (cols - 1) * gapX;
-  const sheetHeight =
-    headerTop + rows * KEYCARD_HEIGHT + (rows - 1) * gapY + padBottom;
+  const marginX = Math.round(12 * PX_PER_MM);
+  const headerTop = Math.round(9.5 * PX_PER_MM);
+  const headerBlock = Math.round(6 * PX_PER_MM);
+  const cardsTop = headerTop + headerBlock;
+  const marginBottom = Math.round(13.5 * PX_PER_MM);
+  const gapX = Math.round((compactRows ? 7 : 8) * PX_PER_MM);
+  const gapY = Math.round((compactRows ? 3.5 : 5) * PX_PER_MM);
+
+  const availW = A4_WIDTH_PX - marginX * 2 - (cols - 1) * gapX;
+  const availH = A4_HEIGHT_PX - cardsTop - marginBottom - (rows - 1) * gapY;
+
+  const cr80Scale = (CR80_WIDTH_MM * PX_PER_MM) / KEYCARD_WIDTH;
+  const fitScale = Math.min(
+    cr80Scale,
+    availW / (cols * KEYCARD_WIDTH),
+    availH / (rows * KEYCARD_HEIGHT)
+  );
+
+  const cardW = Math.floor(KEYCARD_WIDTH * fitScale);
+  const cardH = Math.floor(KEYCARD_HEIGHT * fitScale);
+  const gridW = cols * cardW + (cols - 1) * gapX;
+  const startX = Math.round((A4_WIDTH_PX - gridW) / 2);
+  const startY = cardsTop;
 
   const canvas = document.createElement('canvas');
-  canvas.width = sheetWidth;
-  canvas.height = sheetHeight;
+  canvas.width = A4_WIDTH_PX;
+  canvas.height = A4_HEIGHT_PX;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Could not acquire 2D canvas context');
   }
 
   ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, sheetWidth, sheetHeight);
+  ctx.fillRect(0, 0, A4_WIDTH_PX, A4_HEIGHT_PX);
 
-  // Subtle archival header
-  ctx.fillStyle = '#44403C';
+  // Subtle archival header aligned to the card columns
+  const headerBaseline = headerTop + Math.round(2.8 * PX_PER_MM);
+  const ruleY = headerTop + Math.round(4.4 * PX_PER_MM);
+
+  ctx.fillStyle = '#292524';
   ctx.font = '600 22px "IBM Plex Mono", ui-monospace, monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
-  ctx.fillText(title.toUpperCase(), padX, 62);
+  ctx.fillText(truncateText(ctx, title.toUpperCase(), gridW * 0.54), startX, headerBaseline);
 
-  ctx.fillStyle = '#78716C';
+  ctx.fillStyle = '#57534E';
   ctx.font = '500 18px "IBM Plex Mono", ui-monospace, monospace';
   ctx.textAlign = 'right';
+  const cardMmLabel = `${(cardW / PX_PER_MM).toFixed(1)} × ${(cardH / PX_PER_MM).toFixed(1)} MM`;
   ctx.fillText(
-    `${items.length} ${items.length === 1 ? 'CARD' : 'CARDS'}  ·  CUT ALONG DASHED LINES`,
-    sheetWidth - padX,
-    62
+    `A4 · ${items.length} ${items.length === 1 ? 'CARD' : 'CARDS'} (${cardMmLabel}) · CUT ALONG DASHED LINES`,
+    startX + gridW,
+    headerBaseline,
+    gridW * 0.42
   );
+
+  ctx.beginPath();
+  ctx.moveTo(startX, ruleY);
+  ctx.lineTo(startX + gridW, ruleY);
+  ctx.strokeStyle = '#D6D3D1';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 
   const logoImg = await getCachedRoundLogo();
 
   items.forEach((item, index) => {
     const col = index % cols;
     const row = Math.floor(index / cols);
-    const x = padX + col * (KEYCARD_WIDTH + gapX);
-    const y = headerTop + row * (KEYCARD_HEIGHT + gapY);
+    const x = startX + col * (cardW + gapX);
+    const y = startY + row * (cardH + gapY);
 
-    renderKeycardOnContext(ctx, item, logoImg, x, y);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(fitScale, fitScale);
+    renderKeycardOnContext(ctx, item, logoImg, 0, 0);
+    ctx.restore();
 
     // Individual dashed cut box around each card
     ctx.save();
     ctx.strokeStyle = '#A8A29E';
     ctx.lineWidth = 2;
     ctx.setLineDash([12, 10]);
-    ctx.strokeRect(x - 6, y - 6, KEYCARD_WIDTH + 12, KEYCARD_HEIGHT + 12);
+    ctx.strokeRect(x - 6, y - 6, cardW + 12, cardH + 12);
     ctx.restore();
   });
 
-  return canvasToPngBlob(canvas, 'Failed to render keycard sheet PNG');
+  const rawBlob = await canvasToPngBlob(
+    canvas,
+    'Failed to render A4 keycard sheet PNG'
+  );
+  return withPngDpi(rawBlob, PNG_300_DPI_PPM);
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array, start: number, length: number): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < length; i += 1) {
+    c = CRC32_TABLE[(c ^ bytes[start + i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+/**
+ * Inserts or updates a PNG pHYs chunk so viewers and printers recognize the
+ * exact 210 x 297 mm A4 physical dimensions when printing at 100% / actual size.
+ */
+async function withPngDpi(blob: Blob, pixelsPerMeter: number): Promise<Blob> {
+  try {
+    const src = new Uint8Array(await blob.arrayBuffer());
+    // Verify 8-byte PNG signature
+    if (
+      src.length < 33 ||
+      src[0] !== 0x89 ||
+      src[1] !== 0x50 ||
+      src[2] !== 0x4e ||
+      src[3] !== 0x47 ||
+      src[4] !== 0x0d ||
+      src[5] !== 0x0a ||
+      src[6] !== 0x1a ||
+      src[7] !== 0x0a
+    ) {
+      return blob;
+    }
+
+    const view = new DataView(src.buffer, src.byteOffset, src.byteLength);
+    const ihdrLen = view.getUint32(8, false);
+    const insertOffset = 8 + 4 + 4 + ihdrLen + 4;
+    if (insertOffset > src.length) return blob;
+
+    // Build 21-byte pHYs chunk (length 9, type "pHYs", 9 data bytes, CRC32)
+    const physChunk = new Uint8Array(21);
+    const physView = new DataView(physChunk.buffer);
+    physView.setUint32(0, 9, false);
+    physChunk[4] = 0x70; // p
+    physChunk[5] = 0x48; // H
+    physChunk[6] = 0x59; // Y
+    physChunk[7] = 0x73; // s
+    physView.setUint32(8, pixelsPerMeter, false);
+    physView.setUint32(12, pixelsPerMeter, false);
+    physChunk[16] = 1; // meters
+    physView.setUint32(17, crc32(physChunk, 4, 13), false);
+
+    // Strip any existing pHYs chunk before inserting ours right after IHDR
+    let offset = insertOffset;
+    let existingPhysStart = -1;
+    let existingPhysEnd = -1;
+    while (offset + 12 <= src.length) {
+      const len = view.getUint32(offset, false);
+      const chunkEnd = offset + 12 + len;
+      if (chunkEnd > src.length) break;
+      if (
+        src[offset + 4] === 0x70 &&
+        src[offset + 5] === 0x48 &&
+        src[offset + 6] === 0x59 &&
+        src[offset + 7] === 0x73
+      ) {
+        existingPhysStart = offset;
+        existingPhysEnd = chunkEnd;
+        break;
+      }
+      offset = chunkEnd;
+    }
+
+    const removedLen =
+      existingPhysStart >= 0 ? existingPhysEnd - existingPhysStart : 0;
+    const out = new Uint8Array(src.length - removedLen + physChunk.length);
+    out.set(src.subarray(0, insertOffset), 0);
+    out.set(physChunk, insertOffset);
+
+    if (existingPhysStart >= 0) {
+      const afterPhys = insertOffset + physChunk.length;
+      out.set(src.subarray(insertOffset, existingPhysStart), afterPhys);
+      out.set(
+        src.subarray(existingPhysEnd),
+        afterPhys + (existingPhysStart - insertOffset)
+      );
+    } else {
+      out.set(src.subarray(insertOffset), insertOffset + physChunk.length);
+    }
+
+    return new Blob([out], { type: 'image/png' });
+  } catch {
+    return blob;
+  }
 }
 
 function canvasToPngBlob(

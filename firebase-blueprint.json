@@ -328,6 +328,30 @@
         }
       },
       "required": ["email", "addedBy", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Pre-approved administrator email invite keyed by lowercase email address.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 5,
+          "maxLength": 160
+        },
+        "addedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "addedBy", "createdAt"]
     }
   },
   "firestore": {
@@ -354,6 +378,12 @@
         "$ref": "#/entities/AdminRole"
       },
       "description": "Additional Ship Administrator role grants managed by the primary owner."
+    },
+    "/adminInvites/{emailId}": {
+      "schema": {
+        "$ref": "#/entities/AdminInvite"
+      },
+      "description": "Pre-approved administrator email invites managed by the primary owner."
     }
   }
 }

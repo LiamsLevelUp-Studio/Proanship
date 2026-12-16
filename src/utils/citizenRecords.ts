@@ -26,7 +26,7 @@ import {
 import { type KeycardId, sanitizeKeycards } from '../data/keycards';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 
-export const PRIMARY_ADMIN_EMAIL = 'proanfunyt@gmail.com';
+const EMAIL_PATTERN = /^[^\s/@]+@[^\s/@]+\.[^\s/@]+$/;
 
 export type YearGroup =
   | 'Year 7'
@@ -384,15 +384,66 @@ export function normalizeCitizenAccount(
   };
 }
 
-export async function checkIsAdmin(user: User | null): Promise<boolean> {
-  if (!user || !user.emailVerified) return false;
-  if ((user.email ?? '').toLowerCase() === PRIMARY_ADMIN_EMAIL) return true;
-  try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
-    return snap.exists();
-  } catch {
-    return false;
+export interface AdminAccessStatus {
+  isAdmin: boolean;
+  isPrimaryAdmin: boolean;
+}
+
+export interface AdminRoleGrant {
+  uid: string;
+  email: string;
+  addedBy: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface AdminInvite {
+  id: string;
+  email: string;
+  addedBy: string;
+  createdAt?: Timestamp | null;
+}
+
+export function normalizeAdminEmail(raw: string): string | null {
+  const clean = raw.trim().toLowerCase();
+  if (
+    clean.length < 5 ||
+    clean.length > 160 ||
+    clean.includes('..') ||
+    !EMAIL_PATTERN.test(clean)
+  ) {
+    return null;
   }
+  return clean;
+}
+
+/**
+ * Verifies administrator status against Firestore security rules without
+ * embedding any personal email address in the client bundle.
+ */
+export async function checkAdminAccess(
+  user: User | null
+): Promise<AdminAccessStatus> {
+  if (!user || !user.emailVerified) {
+    return { isAdmin: false, isPrimaryAdmin: false };
+  }
+  const emailLower = normalizeAdminEmail(user.email ?? '');
+  const [isPrimary, hasAdminDoc, hasInviteDoc] = await Promise.all([
+    getDoc(doc(db, 'adminStatus', 'primary'))
+      .then(() => true)
+      .catch(() => false),
+    getDoc(doc(db, 'admins', user.uid))
+      .then((snap) => snap.exists())
+      .catch(() => false),
+    emailLower
+      ? getDoc(doc(db, 'adminInvites', emailLower))
+          .then((snap) => snap.exists())
+          .catch(() => false)
+      : Promise.resolve(false),
+  ]);
+  return {
+    isPrimaryAdmin: isPrimary,
+    isAdmin: isPrimary || hasAdminDoc || hasInviteDoc,
+  };
 }
 
 export async function ensureCitizenAccount(
@@ -896,5 +947,124 @@ export async function saveCharterState(
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeToAdminRoles(
+  onUpdate: (roles: AdminRoleGrant[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'admins'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AdminRoleGrant[] = snap.docs
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          return {
+            uid: d.id,
+            email: String(raw.email ?? '').toLowerCase(),
+            addedBy: String(raw.addedBy ?? ''),
+            createdAt: (raw.createdAt as Timestamp | null) ?? null,
+          };
+        })
+        .sort((a, b) => a.email.localeCompare(b.email));
+      onUpdate(list);
+    },
+    (error) => {
+      onError(error);
+    }
+  );
+}
+
+export function subscribeToAdminInvites(
+  onUpdate: (invites: AdminInvite[]) => void,
+  onError: (err: unknown) => void
+): Unsubscribe {
+  const q = query(collection(db, 'adminInvites'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AdminInvite[] = snap.docs
+        .map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          return {
+            id: d.id,
+            email: String(raw.email ?? d.id).toLowerCase(),
+            addedBy: String(raw.addedBy ?? ''),
+            createdAt: (raw.createdAt as Timestamp | null) ?? null,
+          };
+        })
+        .sort((a, b) => a.email.localeCompare(b.email));
+      onUpdate(list);
+    },
+    (error) => {
+      onError(error);
+    }
+  );
+}
+
+export async function grantAdminRole(
+  targetUid: string,
+  email: string,
+  addedByUid: string
+): Promise<void> {
+  const cleanEmail = normalizeAdminEmail(email);
+  if (!cleanEmail) {
+    throw new Error('Please enter a valid email address.');
+  }
+  if (!targetUid) {
+    throw new Error('Invalid citizen account ID.');
+  }
+  const path = `admins/${targetUid}`;
+  try {
+    await setDoc(doc(db, 'admins', targetUid), {
+      email: cleanEmail,
+      addedBy: addedByUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function revokeAdminRole(targetUid: string): Promise<void> {
+  if (!targetUid) return;
+  const path = `admins/${targetUid}`;
+  try {
+    await deleteDoc(doc(db, 'admins', targetUid));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function createAdminInvite(
+  email: string,
+  addedByUid: string
+): Promise<void> {
+  const cleanEmail = normalizeAdminEmail(email);
+  if (!cleanEmail) {
+    throw new Error('Please enter a valid email address.');
+  }
+  const path = `adminInvites/${cleanEmail}`;
+  try {
+    await setDoc(doc(db, 'adminInvites', cleanEmail), {
+      email: cleanEmail,
+      addedBy: addedByUid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteAdminInvite(emailId: string): Promise<void> {
+  const cleanEmail = normalizeAdminEmail(emailId);
+  if (!cleanEmail) return;
+  const path = `adminInvites/${cleanEmail}`;
+  try {
+    await deleteDoc(doc(db, 'adminInvites', cleanEmail));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }

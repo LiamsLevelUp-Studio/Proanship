@@ -3,7 +3,7 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import { ArrowRight, Compass, Lock } from 'lucide-react';
 import { DEFAULT_METADATA } from './data/contractData';
 import { auth } from './firebase';
-import { checkIsAdmin } from './utils/citizenRecords';
+import { checkAdminAccess } from './utils/citizenRecords';
 import { createRoundLogoPng } from './utils/roundLogo';
 import { ShipLifeSection } from './components/ShipLifeSection';
 import { AboutShipSection } from './components/AboutShipSection';
@@ -26,6 +26,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isPrimaryAdmin, setIsPrimaryAdmin] = useState(false);
   const [, setAuthTick] = useState(0);
 
   const [roundLogoUrl, setRoundLogoUrl] = useState<string | null>(null);
@@ -36,16 +37,19 @@ export default function App() {
       setUser(firebaseUser);
       if (!firebaseUser) {
         setIsAdmin(false);
+        setIsPrimaryAdmin(false);
         setAuthReady(true);
         return;
       }
-      checkIsAdmin(firebaseUser)
-        .then((adminFlag) => {
-          setIsAdmin(adminFlag);
+      checkAdminAccess(firebaseUser)
+        .then((access) => {
+          setIsAdmin(access.isAdmin);
+          setIsPrimaryAdmin(access.isPrimaryAdmin);
           setAuthReady(true);
         })
         .catch(() => {
           setIsAdmin(false);
+          setIsPrimaryAdmin(false);
           setAuthReady(true);
         });
     });
@@ -57,6 +61,7 @@ export default function App() {
     if (!current) {
       setUser(null);
       setIsAdmin(false);
+      setIsPrimaryAdmin(false);
       return;
     }
     await current.reload();
@@ -64,8 +69,12 @@ export default function App() {
     const refreshed = auth.currentUser;
     setUser(refreshed);
     if (refreshed) {
-      const adminFlag = await checkIsAdmin(refreshed).catch(() => false);
-      setIsAdmin(adminFlag);
+      const access = await checkAdminAccess(refreshed).catch(() => ({
+        isAdmin: false,
+        isPrimaryAdmin: false,
+      }));
+      setIsAdmin(access.isAdmin);
+      setIsPrimaryAdmin(access.isPrimaryAdmin);
     }
     setAuthTick((t) => t + 1);
   };
@@ -256,6 +265,7 @@ export default function App() {
             user={user}
             authReady={authReady}
             isAdmin={isAdmin}
+            isPrimaryAdmin={isPrimaryAdmin}
             roundLogoUrl={roundLogoUrl}
             onRefreshAuth={refreshAuthState}
             onOpenCitizenPortal={navigateToAccount}

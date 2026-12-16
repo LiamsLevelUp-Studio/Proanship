@@ -219,9 +219,9 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
       );
       triggerBlobDownload(
         blob,
-        `proanship-keycards-4up-${levelSlug}-${getHolderSlug()}.png`
+        `proanship-keycards-4up-a4-${levelSlug}-${getHolderSlug()}.png`
       );
-      showNotice(`Downloaded 4-card ${selectedLevel.code} sheet.`);
+      showNotice(`Downloaded 4-card ${selectedLevel.code} A4 sheet.`);
     });
 
   const handleDownloadAllTen = () =>
@@ -229,13 +229,13 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
       const inputs = KEYCARD_IDS.map((id) => buildPreviewInput(id));
       const blob = await generateKeycardSheetPng(
         inputs,
-        `${shipName} · Complete 10-Level Keycard Set (${getHolderLabel()})`
+        `${shipName} · All 10 Keycards (${getHolderLabel()})`
       );
       triggerBlobDownload(
         blob,
-        `proanship-keycards-all-10-${getHolderSlug()}.png`
+        `proanship-keycards-all-10-a4-${getHolderSlug()}.png`
       );
-      showNotice('Downloaded complete 10-level keycard sheet.');
+      showNotice('Downloaded 1-page A4 sheet with all 10 keycards.');
     });
 
   const handleDownloadCustomSheet = () =>
@@ -248,9 +248,9 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
       );
       triggerBlobDownload(
         blob,
-        `proanship-keycards-selected-${ordered.length}-${getHolderSlug()}.png`
+        `proanship-keycards-selected-${ordered.length}-a4-${getHolderSlug()}.png`
       );
-      showNotice(`Downloaded ${ordered.length}-card keycard sheet.`);
+      showNotice(`Downloaded ${ordered.length}-card A4 keycard sheet.`);
     });
 
   const handleDownloadForCitizen = (citizen: CitizenAccount) =>
@@ -327,7 +327,8 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
           </h2>
           <p className="text-sm text-stone-600 max-w-2xl">
             Hand out keycards straight to citizen accounts, download single PNGs
-            or cut sheets, or print true CR80 cards (85.6 × 54 mm).
+            or ready-to-print A4 sheets with safe margins (all 10 fit on one A4
+            page), or print directly.
           </p>
         </div>
 
@@ -342,7 +343,7 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
             <span>
               {exportingAction === 'all-10'
                 ? 'Rendering...'
-                : 'Download All 10 (.png)'}
+                : 'Download A4 Sheet (All 10)'}
             </span>
           </button>
           <button
@@ -355,7 +356,7 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
             <span>
               {exportingAction === 'print-10' || printing
                 ? 'Preparing...'
-                : 'Print All 10'}
+                : 'Print All 10 (1 A4 Page)'}
             </span>
           </button>
         </div>
@@ -615,7 +616,7 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
                 <span>
                   {exportingAction === 'sheet-4'
                     ? 'Saving...'
-                    : 'Download 4-Card Sheet'}
+                    : 'Download 4-Card A4 Sheet'}
                 </span>
               </button>
 
@@ -670,8 +671,7 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
                 gives the citizen the in-world All Access keycard on their
                 account to view, download, and print. It does{' '}
                 <strong>not</strong> unlock this Private Access console, which
-                stays restricted to{' '}
-                <span className="font-mono">proanfunyt@gmail.com</span>.
+                stays restricted to authorized Ship Administrators.
               </p>
             )}
 
@@ -819,7 +819,7 @@ export const KeycardsStudio: React.FC<KeycardsStudioProps> = ({
                   <span>
                     {exportingAction === 'custom-sheet'
                       ? 'Saving...'
-                      : `Download Sheet (${sheetSelection.length})`}
+                      : `Download A4 Sheet (${sheetSelection.length})`}
                   </span>
                 </button>
                 <button

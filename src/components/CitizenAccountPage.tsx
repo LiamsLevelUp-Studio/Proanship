@@ -33,7 +33,6 @@ import {
   getCreditTier,
   getGradeBandDescription,
   getKeyStageLabel,
-  PRIMARY_ADMIN_EMAIL,
   requestYearOrDetailChange,
   submitInitialCitizenSetup,
   subscribeToCitizenAccount,
@@ -1131,8 +1130,8 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                         Select your English school Year Group, Form/Tutor group,
                         and ship details below.{' '}
                         <strong className="text-stone-900">
-                          Once you submit, these details lock and are sent to{' '}
-                          {PRIMARY_ADMIN_EMAIL} for validation.
+                          Once you submit, these details lock and are sent to
+                          the Ship Administrator for validation.
                         </strong>
                       </p>
                     </div>
@@ -1320,8 +1319,7 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
                           Your Year Group ({account.yearGroup}) and Form (
                           {account.tutorGroup}) are locked. To change them or
                           update your track, send a request to the Ship
-                          Administrator ({PRIMARY_ADMIN_EMAIL}) to review and
-                          validate.
+                          Administrator to review and validate.
                         </p>
                       </div>
 
@@ -1398,7 +1396,7 @@ export const CitizenAccountPage: React.FC<CitizenAccountPageProps> = ({
 
                       {changeReqSuccess && (
                         <p className="text-xs font-medium text-[#14532D] bg-[#F0FDF4] border border-[#14532D]/25 rounded-md px-3 py-2">
-                          Change request sent to {PRIMARY_ADMIN_EMAIL} for
+                          Change request sent to the Ship Administrator for
                           validation.
                         </p>
                       )}

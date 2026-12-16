@@ -22,6 +22,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidEmailId(id) {
+      return id is string &&
+        id.size() >= 5 &&
+        id.size() <= 160 &&
+        id.matches('^[^/\\s@]+@[^/\\s@]+\\.[^/\\s@]+$') &&
+        !id.matches('.*\\.\\..*');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -38,8 +46,12 @@ service cloud.firestore {
 
     function isAdmin() {
       return isPrimaryAdmin() || (
-        isVerifiedUser() &&
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+        isVerifiedUser() && (
+          exists(/databases/$(database)/documents/admins/$(request.auth.uid)) || (
+            request.auth.token.email is string &&
+            exists(/databases/$(database)/documents/adminInvites/$(request.auth.token.email.lower()))
+          )
+        )
       );
     }
 
@@ -256,6 +268,15 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAdminInvite(data, emailId) {
+      return data.keys().hasAll(['email', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'addedBy', 'createdAt']) &&
+        isBoundedString(data.email, 5, 160) &&
+        data.email.lower() == emailId &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
     // -------------------------------------------------------------------------
     // Collection Rules
     // -------------------------------------------------------------------------
@@ -355,6 +376,34 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isValidId(uid) && isPrimaryAdmin();
+    }
+
+    // Server-side primary-owner check (keeps owner email out of client JS bundle)
+    match /adminStatus/primary {
+      allow get: if isPrimaryAdmin();
+      allow list, write: if false;
+    }
+
+    // Pre-Approved Administrator Invites keyed by lowercase email
+    match /adminInvites/{emailId} {
+      allow get: if isValidEmailId(emailId) && (
+        isPrimaryAdmin() || (
+          isVerifiedUser() &&
+          request.auth.token.email is string &&
+          request.auth.token.email.lower() == emailId
+        )
+      );
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isValidEmailId(emailId) &&
+        emailId == emailId.lower() &&
+        isPrimaryAdmin() &&
+        isValidAdminInvite(incoming(), emailId) &&
+        incoming().addedBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isValidEmailId(emailId) && isPrimaryAdmin();
     }
   }
 }

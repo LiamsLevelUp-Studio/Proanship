@@ -44,6 +44,8 @@ import { formatFirebaseAuthError } from '../utils/authHelpers';
 import {
   AdminCitizenPatch,
   adminDeleteCitizenAccount,
+  AdminInvite,
+  AdminRoleGrant,
   adminUpdateCitizenAccount,
   adminUpdateCitizenKeycards,
   ATL_RATINGS,
@@ -51,7 +53,9 @@ import {
   BOARDING_STATUSES,
   BoardingStatus,
   CitizenAccount,
+  createAdminInvite,
   createRosterEntry,
+  deleteAdminInvite,
   deleteRosterEntry,
   EmploymentStatus,
   fetchAllCitizenAccounts,
@@ -67,10 +71,14 @@ import {
   GRADE_BANDS,
   GradeBand,
   GradeModifier,
+  grantAdminRole,
+  normalizeAdminEmail,
   parseGradeDisplay,
-  PRIMARY_ADMIN_EMAIL,
+  revokeAdminRole,
   RosterEntry,
   saveCharterState,
+  subscribeToAdminInvites,
+  subscribeToAdminRoles,
   subscribeToCitizenAccounts,
   subscribeToRosterEntries,
   VALIDATION_STATUSES,
@@ -91,6 +99,7 @@ import {
   sanitizeFilenameSegment,
   triggerBlobDownload,
 } from '../utils/exportKeycardPng';
+import { AdminsManager } from './AdminsManager';
 import { ContractWorkbench } from './ContractWorkbench';
 import {
   KeycardPrintSheet,
@@ -98,13 +107,14 @@ import {
 } from './KeycardPrintSheet';
 import { KeycardsStudio } from './KeycardsStudio';
 
-type PrivateTab = 'accounts' | 'keycards' | 'cards' | 'contract';
+type PrivateTab = 'accounts' | 'keycards' | 'cards' | 'contract' | 'admins';
 type CitizenFilter = 'All' | 'Needs Action' | YearGroup;
 
 interface PrivateContractPageProps {
   user: User | null;
   authReady: boolean;
   isAdmin: boolean;
+  isPrimaryAdmin: boolean;
   roundLogoUrl: string | null;
   onRefreshAuth: () => Promise<void>;
   onOpenCitizenPortal: () => void;
@@ -115,6 +125,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
   user,
   authReady,
   isAdmin,
+  isPrimaryAdmin,
   roundLogoUrl,
   onRefreshAuth,
   onOpenCitizenPortal,
@@ -187,6 +198,17 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     items: PrintableKeycardItem[];
   } | null>(null);
 
+  // Co-administrator management state (primary owner only)
+  const [adminRoles, setAdminRoles] = useState<AdminRoleGrant[]>([]);
+  const [adminInvites, setAdminInvites] = useState<AdminInvite[]>([]);
+  const [adminActionBusyKey, setAdminActionBusyKey] = useState<string | null>(
+    null
+  );
+  const [adminActionError, setAdminActionError] = useState<string | null>(null);
+  const [adminActionSuccess, setAdminActionSuccess] = useState<string | null>(
+    null
+  );
+
   const selectedUidRef = React.useRef<string | null>(null);
   selectedUidRef.current = selectedUid;
   const draftDirtyRef = React.useRef<boolean>(false);
@@ -204,7 +226,10 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     if (activeTab === 'contract') {
       setPrintJob(null);
     }
-  }, [activeTab]);
+    if (!isPrimaryAdmin && activeTab === 'admins') {
+      setActiveTab('accounts');
+    }
+  }, [activeTab, isPrimaryAdmin]);
 
   useEffect(() => {
     if (!authReady || !user || !isAdmin) return;
@@ -272,6 +297,175 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       unsubRoster();
     };
   }, [authReady, user, isAdmin]);
+
+  useEffect(() => {
+    if (!authReady || !user || !isAdmin || !isPrimaryAdmin) {
+      setAdminRoles([]);
+      setAdminInvites([]);
+      return;
+    }
+    let active = true;
+    const unsubRoles = subscribeToAdminRoles(
+      (roles) => {
+        if (active) setAdminRoles(roles);
+      },
+      () => {
+        if (active) {
+          setAdminActionError('Could not load additional administrators.');
+        }
+      }
+    );
+    const unsubInvites = subscribeToAdminInvites(
+      (invites) => {
+        if (active) setAdminInvites(invites);
+      },
+      () => {
+        if (active) {
+          setAdminActionError('Could not load pending administrator invites.');
+        }
+      }
+    );
+    return () => {
+      active = false;
+      unsubRoles();
+      unsubInvites();
+    };
+  }, [authReady, user, isAdmin, isPrimaryAdmin]);
+
+  const coAdminCount = useMemo(() => {
+    const ownerEmail = (user?.email ?? '').trim().toLowerCase();
+    const emails = new Set<string>();
+    for (const r of adminRoles) {
+      const e = r.email.trim().toLowerCase();
+      if (e && e !== ownerEmail) emails.add(e);
+    }
+    for (const inv of adminInvites) {
+      const e = inv.email.trim().toLowerCase();
+      if (e && e !== ownerEmail) emails.add(e);
+    }
+    return emails.size;
+  }, [adminRoles, adminInvites, user?.email]);
+
+  const coAdminEmailSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const r of adminRoles) set.add(r.email.trim().toLowerCase());
+    for (const inv of adminInvites) set.add(inv.email.trim().toLowerCase());
+    return set;
+  }, [adminRoles, adminInvites]);
+
+  const coAdminUidSet = useMemo(
+    () => new Set(adminRoles.map((r) => r.uid)),
+    [adminRoles]
+  );
+
+  const flashAdminSuccess = (msg: string) => {
+    setAdminActionSuccess(msg);
+    window.setTimeout(() => {
+      setAdminActionSuccess((prev) => (prev === msg ? null : prev));
+    }, 4000);
+  };
+
+  const handleAddAdminByEmail = async (rawEmail: string) => {
+    if (!user || !isPrimaryAdmin) return;
+    const cleanEmail = normalizeAdminEmail(rawEmail);
+    if (!cleanEmail) {
+      throw new Error(
+        'Please enter a valid email address (for example, example@example.com).'
+      );
+    }
+    setAdminActionBusyKey('add-email');
+    setAdminActionError(null);
+    setAdminActionSuccess(null);
+    try {
+      const matchedCitizen = citizens.find(
+        (c) => c.email.trim().toLowerCase() === cleanEmail
+      );
+      if (matchedCitizen) {
+        await grantAdminRole(matchedCitizen.uid, cleanEmail, user.uid);
+        flashAdminSuccess(
+          `Added ${matchedCitizen.displayName} (${cleanEmail}) as an administrator.`
+        );
+      } else {
+        await createAdminInvite(cleanEmail, user.uid);
+        flashAdminSuccess(
+          `Pre-approved ${cleanEmail}. They will get Private Access as soon as they sign in with that verified email.`
+        );
+      }
+    } catch (err) {
+      const message =
+        err instanceof Error && err.message.includes('permission')
+          ? 'Could not add administrator (only the primary owner can manage admins, or this email is already added).'
+          : 'Could not add administrator. Please try again.';
+      setAdminActionError(message);
+      throw new Error(message);
+    } finally {
+      setAdminActionBusyKey(null);
+    }
+  };
+
+  const handlePromoteCitizenToAdmin = async (citizen: CitizenAccount) => {
+    if (!user || !isPrimaryAdmin) return;
+    setAdminActionBusyKey(`promote:${citizen.uid}`);
+    setAdminActionError(null);
+    setAdminActionSuccess(null);
+    try {
+      await grantAdminRole(citizen.uid, citizen.email, user.uid);
+      flashAdminSuccess(
+        `Added ${citizen.displayName} (${citizen.email}) as an administrator.`
+      );
+    } catch {
+      setAdminActionError(
+        `Could not add ${citizen.displayName} as an administrator. Please try again.`
+      );
+    } finally {
+      setAdminActionBusyKey(null);
+    }
+  };
+
+  const handleRemoveAdmin = async (target: {
+    email: string;
+    uid?: string;
+    inviteId?: string;
+  }) => {
+    if (!user || !isPrimaryAdmin) return;
+    const cleanEmail = target.email.trim().toLowerCase();
+    setAdminActionBusyKey(`remove:${cleanEmail}`);
+    setAdminActionError(null);
+    setAdminActionSuccess(null);
+    try {
+      const tasks: Promise<void>[] = [];
+      const uidsToRemove = new Set<string>();
+      if (target.uid) uidsToRemove.add(target.uid);
+      for (const r of adminRoles) {
+        if (r.email.trim().toLowerCase() === cleanEmail) {
+          uidsToRemove.add(r.uid);
+        }
+      }
+      for (const uid of uidsToRemove) {
+        tasks.push(revokeAdminRole(uid));
+      }
+
+      const inviteIdsToRemove = new Set<string>();
+      if (target.inviteId) inviteIdsToRemove.add(target.inviteId);
+      for (const inv of adminInvites) {
+        if (inv.email.trim().toLowerCase() === cleanEmail) {
+          inviteIdsToRemove.add(inv.id);
+        }
+      }
+      for (const id of inviteIdsToRemove) {
+        tasks.push(deleteAdminInvite(id));
+      }
+
+      await Promise.all(tasks);
+      flashAdminSuccess(`Removed administrator access for ${cleanEmail}.`);
+    } catch {
+      setAdminActionError(
+        `Could not remove administrator access for ${cleanEmail}. Please try again.`
+      );
+    } finally {
+      setAdminActionBusyKey(null);
+    }
+  };
 
   function accountToPatch(c: CitizenAccount): AdminCitizenPatch {
     return {
@@ -343,7 +537,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
       setTimeout(() => setSaveBanner(null), 3000);
     } catch {
       setAdminLoadError(
-        'Could not refresh records. Make sure you are signed in as proanfunyt@gmail.com.'
+        'Could not refresh records. Make sure you are signed in with a verified administrator account.'
       );
     } finally {
       setRefreshingList(false);
@@ -469,7 +663,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     } catch (err) {
       setCitizenSaveError(
         err instanceof Error && err.message.includes('permission')
-          ? 'Save blocked by database permissions. Please ensure you are signed in with a verified proanfunyt@gmail.com account.'
+          ? 'Save blocked by database permissions. Please ensure you are signed in with a verified administrator account.'
           : 'Could not save citizen record. Please verify fields and try again.'
       );
     } finally {
@@ -913,10 +1107,9 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
           </div>
 
           <p className="text-sm text-stone-700 leading-relaxed">
-            Sign in as Ship Administrator (
-            <span className="font-mono text-xs">{PRIMARY_ADMIN_EMAIL}</span>) to
-            manage citizen grades, credit scores, Cabin IDs, boarding status,
-            and the 1-page Word (.docx) contract.
+            Sign in with a verified Ship Administrator account to manage citizen
+            grades, credit scores, keycards, Cabin IDs, boarding status, and the
+            1-page Word (.docx) contract.
           </p>
 
           <form onSubmit={handleEmailSignIn} className="space-y-3.5">
@@ -933,7 +1126,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                 autoComplete="email"
                 value={adminEmailInput}
                 onChange={(e) => setAdminEmailInput(e.target.value)}
-                placeholder={PRIMARY_ADMIN_EMAIL}
+                placeholder="example@example.com"
                 className="w-full px-3.5 py-2.5 text-sm bg-stone-50 border border-stone-300 rounded-md text-stone-900 focus:outline-none focus:border-[#7F1D1D]"
               />
             </div>
@@ -1015,8 +1208,8 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
     );
   }
 
-  // Gate 1b: Signed in with matching admin email, but email not yet verified
-  if ((user.email ?? '').toLowerCase() === PRIMARY_ADMIN_EMAIL && !user.emailVerified) {
+  // Gate 1b: Signed in, but email not yet verified
+  if (!user.emailVerified) {
     return (
       <div className="min-h-[calc(100vh-140px)] flex items-center justify-center px-4 py-12">
         <div className="w-full max-w-md bg-white border border-stone-300 rounded-lg p-7 sm:p-9 shadow-sm space-y-5">
@@ -1030,15 +1223,15 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                 Email Verification Required
               </p>
               <h1 className="font-display text-2xl font-bold text-stone-900">
-                Verify Admin Email
+                Verify Your Email
               </h1>
             </div>
           </div>
 
           <p className="text-sm text-stone-700 leading-relaxed">
             For security, <strong>{user.email}</strong> must be verified before
-            unlocking administrator controls. Click the verification link sent
-            to your email or sign in directly with Google.
+            checking administrator access. Click the verification link sent to
+            your inbox, or sign in directly with Google.
           </p>
 
           {authNotice && (
@@ -1102,8 +1295,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
 
           <p className="text-sm text-stone-700 leading-relaxed">
             You are signed in as <strong>{user.email}</strong>. Private Access
-            is restricted strictly to{' '}
-            <span className="font-mono text-xs">{PRIMARY_ADMIN_EMAIL}</span>.
+            is restricted to authorized Ship Administrators.
           </p>
 
           <div className="space-y-2.5 pt-1">
@@ -1156,6 +1348,7 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
               </p>
               <p className="text-xs text-stone-500">
                 Signed in as {user.email} ·{' '}
+                {isPrimaryAdmin ? 'Primary Owner' : 'Co-Administrator'} ·{' '}
                 {saveBanner || 'Synced with Firestore'}
               </p>
             </div>
@@ -1220,6 +1413,21 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
               >
                 Word Contract (.docx)
               </button>
+              {isPrimaryAdmin && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'admins'}
+                  onClick={() => setActiveTab('admins')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                    activeTab === 'admins'
+                      ? 'bg-[#7F1D1D] text-white'
+                      : 'text-stone-700 hover:text-stone-950'
+                  }`}
+                >
+                  Admins ({1 + coAdminCount})
+                </button>
+              )}
             </div>
 
             <button
@@ -1443,6 +1651,19 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
                                 </span>
                               </>
                             )}
+                            {isPrimaryAdmin &&
+                              c.uid !== user.uid &&
+                              (coAdminUidSet.has(c.uid) ||
+                                coAdminEmailSet.has(
+                                  c.email.trim().toLowerCase()
+                                )) && (
+                                <>
+                                  <span aria-hidden="true"> · </span>
+                                  <span className="font-mono text-[#7F1D1D] font-semibold">
+                                    Co-Admin
+                                  </span>
+                                </>
+                              )}
                           </p>
                         </button>
                       </li>
@@ -2951,6 +3172,25 @@ export const PrivateContractPage: React.FC<PrivateContractPageProps> = ({
             onDownloadWord={handleDownloadWord}
           />
         </div>
+      )}
+
+      {/* TAB 5: Administrator Access Management (Primary Owner Only) */}
+      {activeTab === 'admins' && isPrimaryAdmin && (
+        <section className="no-print max-w-[1340px] mx-auto px-4 sm:px-6 pt-10">
+          <AdminsManager
+            currentUserEmail={user.email ?? ''}
+            currentUserUid={user.uid}
+            adminRoles={adminRoles}
+            adminInvites={adminInvites}
+            citizens={citizens}
+            onAddAdminByEmail={handleAddAdminByEmail}
+            onPromoteCitizen={handlePromoteCitizenToAdmin}
+            onRemoveAdmin={handleRemoveAdmin}
+            busyKey={adminActionBusyKey}
+            errorMessage={adminActionError}
+            successMessage={adminActionSuccess}
+          />
+        </section>
       )}
 
       <KeycardPrintSheet
